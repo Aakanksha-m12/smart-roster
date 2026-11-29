@@ -1,0 +1,194 @@
+package in.datastraw.roster.engine;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Mutable working copy of one month.
+ *
+ * Three independent facts per employee-day, which is why they are three arrays:
+ *
+ *   brand[e][d]     - the brand served that day, or 0 when none is assigned yet
+ *   weeklyOff[e][d] - the weekly rest day chosen by OffPlacer
+ *   blocked[e][d]   - approved leave or an availability block
+ *
+ * "Off" and "not yet assigned" must never collapse into the same value: if they do,
+ * the assigner happily fills a day that was just marked as somebody's weekly off.
+ * Leave also does not count as a weekly off, so a roster cannot spend leave as rest.
+ */
+public final class RosterState {
+
+    private final EngineInput input;
+    private final List<EngineInput.EmployeeDef> employees;
+    private final List<LocalDate> days;
+    private final Map<Long, List<EngineInput.AssignmentDef>> assignmentsByEmployee;
+    private final long[][] brand;
+    private final boolean[][] weeklyOff;
+    private final boolean[][] blocked;
+
+    private RosterState(EngineInput input, List<LocalDate> days) {
+        this.input = input;
+        this.employees = List.copyOf(input.employees());
+        this.days = List.copyOf(days);
+        this.assignmentsByEmployee = new HashMap<>();
+        for (EngineInput.AssignmentDef a : input.assignments()) {
+            assignmentsByEmployee.computeIfAbsent(a.employeeId(), k -> new ArrayList<>()).add(a);
+        }
+        this.brand = new long[employees.size()][days.size()];
+        this.weeklyOff = new boolean[employees.size()][days.size()];
+        this.blocked = new boolean[employees.size()][days.size()];
+    }
+
+    public static RosterState create(EngineInput input, DemandGrid grid) {
+        RosterState state = new RosterState(input, grid.days());
+        state.markBlocked();
+        return state;
+    }
+
+    private void markBlocked() {
+        for (int e = 0; e < employees.size(); e++) {
+            long employeeId = employees.get(e).id();
+            for (int d = 0; d < days.size(); d++) {
+                LocalDate day = days.get(d);
+                boolean onLeave = input.leaves().stream()
+                        .anyMatch(l -> l.employeeId() == employeeId && l.covers(day));
+                boolean unavailable = input.blocks().stream()
+                        .anyMatch(b -> b.employeeId() == employeeId && b.covers(day));
+                blocked[e][d] = onLeave || unavailable;
+            }
+        }
+    }
+
+    public int employeeCount() {
+        return employees.size();
+    }
+
+    public int dayCount() {
+        return days.size();
+    }
+
+    public List<LocalDate> days() {
+        return days;
+    }
+
+    public LocalDate day(int d) {
+        return days.get(d);
+    }
+
+    public EngineInput.EmployeeDef employee(int e) {
+        return employees.get(e);
+    }
+
+    public long employeeId(int e) {
+        return employees.get(e).id();
+    }
+
+    public long brandAt(int e, int d) {
+        return brand[e][d];
+    }
+
+    public void setBrand(int e, int d, long brandId) {
+        brand[e][d] = brandId;
+    }
+
+    public boolean isBlocked(int e, int d) {
+        return blocked[e][d];
+    }
+
+    public boolean isWeeklyOff(int e, int d) {
+        return weeklyOff[e][d];
+    }
+
+    public void setWeeklyOff(int e, int d, boolean value) {
+        weeklyOff[e][d] = value;
+    }
+
+    /** True when this employee-day can still take a brand: not blocked, not off, not taken. */
+    public boolean isAvailable(int e, int d) {
+        return !blocked[e][d] && !weeklyOff[e][d] && brand[e][d] == 0;
+    }
+
+    /** Weekly offs actually taken. Leave and blocks are excluded by construction. */
+    public int offCount(int e) {
+        int count = 0;
+        for (int d = 0; d < days.size(); d++) {
+            if (weeklyOff[e][d] && !blocked[e][d]) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** Consecutive working days immediately before day d. */
+    public int streakBefore(int e, int d) {
+        int run = 0;
+        for (int i = d - 1; i >= 0 && brand[e][i] != 0; i--) {
+            run++;
+        }
+        return run;
+    }
+
+    public int weekendShifts(int e) {
+        int count = 0;
+        for (int d = 0; d < days.size(); d++) {
+            if (brand[e][d] != 0 && isWeekend(days.get(d))) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public static boolean isWeekend(LocalDate day) {
+        return switch (day.getDayOfWeek()) {
+            case SATURDAY, SUNDAY -> true;
+            default -> false;
+        };
+    }
+
+    /** True when this employee has an assignment for that brand-process active on that day. */
+    public boolean canServe(int e, long brandProcessId, LocalDate day) {
+        List<EngineInput.AssignmentDef> list = assignmentsByEmployee.get(employees.get(e).id());
+        if (list == null) {
+            return false;
+        }
+        for (EngineInput.AssignmentDef a : list) {
+            if (a.brandProcessId() == brandProcessId && a.activeOn(day)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public RosterState copy() {
+        RosterState copy = new RosterState(input, days);
+        for (int e = 0; e < brand.length; e++) {
+            System.arraycopy(brand[e], 0, copy.brand[e], 0, brand[e].length);
+            System.arraycopy(weeklyOff[e], 0, copy.weeklyOff[e], 0, weeklyOff[e].length);
+            System.arraycopy(blocked[e], 0, copy.blocked[e], 0, blocked[e].length);
+        }
+        return copy;
+    }
+
+    public void replaceWith(RosterState other) {
+        for (int e = 0; e < brand.length; e++) {
+            System.arraycopy(other.brand[e], 0, brand[e], 0, brand[e].length);
+            System.arraycopy(other.weeklyOff[e], 0, weeklyOff[e], 0, weeklyOff[e].length);
+        }
+    }
+
+    public List<RosterPlan.Cell> toCells() {
+        List<RosterPlan.Cell> cells = new ArrayList<>(employees.size() * days.size());
+        for (int e = 0; e < employees.size(); e++) {
+            for (int d = 0; d < days.size(); d++) {
+                cells.add(new RosterPlan.Cell(
+                        employees.get(e).id(),
+                        days.get(d),
+                        brand[e][d] == 0 ? null : Long.valueOf(brand[e][d])));
+            }
+        }
+        return cells;
+    }
+}
