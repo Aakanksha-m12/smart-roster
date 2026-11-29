@@ -28,6 +28,7 @@ public final class RosterState {
     private final long[][] brandProcess;
     private final boolean[][] weeklyOff;
     private final boolean[][] blocked;
+    private final boolean[][] onLeave;
 
     private RosterState(EngineInput input, List<LocalDate> days) {
         this.input = input;
@@ -40,6 +41,7 @@ public final class RosterState {
         this.brandProcess = new long[employees.size()][days.size()];
         this.weeklyOff = new boolean[employees.size()][days.size()];
         this.blocked = new boolean[employees.size()][days.size()];
+        this.onLeave = new boolean[employees.size()][days.size()];
     }
 
     public static RosterState create(EngineInput input, DemandGrid grid) {
@@ -58,6 +60,7 @@ public final class RosterState {
                 boolean unavailable = input.blocks().stream()
                         .anyMatch(b -> b.employeeId() == employeeId && b.covers(day));
                 blocked[e][d] = onLeave || unavailable;
+                this.onLeave[e][d] = onLeave;
             }
         }
     }
@@ -168,6 +171,7 @@ public final class RosterState {
             System.arraycopy(brandProcess[e], 0, copy.brandProcess[e], 0, brandProcess[e].length);
             System.arraycopy(weeklyOff[e], 0, copy.weeklyOff[e], 0, weeklyOff[e].length);
             System.arraycopy(blocked[e], 0, copy.blocked[e], 0, blocked[e].length);
+            System.arraycopy(onLeave[e], 0, copy.onLeave[e], 0, onLeave[e].length);
         }
         return copy;
     }
@@ -183,10 +187,16 @@ public final class RosterState {
         List<RosterPlan.Cell> cells = new ArrayList<>(employees.size() * days.size());
         for (int e = 0; e < employees.size(); e++) {
             for (int d = 0; d < days.size(); d++) {
+                boolean working = brandProcess[e][d] != 0;
+                DayStatus status = working ? DayStatus.WORKING
+                        : onLeave[e][d] ? DayStatus.LEAVE
+                        : blocked[e][d] ? DayStatus.UNAVAILABLE
+                        : DayStatus.WEEKLY_OFF;
                 cells.add(new RosterPlan.Cell(
                         employees.get(e).id(),
                         days.get(d),
-                        brandProcess[e][d] == 0 ? null : Long.valueOf(brandProcess[e][d])));
+                        working ? Long.valueOf(brandProcess[e][d]) : null,
+                        status));
             }
         }
         return cells;

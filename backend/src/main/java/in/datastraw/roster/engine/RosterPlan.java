@@ -9,8 +9,9 @@ import java.util.List;
  *
  * A cell carries the brand-PROCESS the employee served, because demand is keyed on
  * brand_process (one brand can run several processes with different calendars and
- * minimum headcounts). A null value means the employee is off that day, whether for a
- * weekly off, approved leave or a block.
+ * minimum headcounts), plus the status that explains a non-working day. The invariant
+ * enforced below is the same one the database check constraint ck_rd_brand applies:
+ * a brand is present exactly when the status is WORKING.
  */
 public record RosterPlan(
         YearMonth month,
@@ -22,13 +23,29 @@ public record RosterPlan(
         cells = List.copyOf(cells);
     }
 
-    public record Cell(long employeeId, LocalDate day, Long brandProcessId) {
+    public record Cell(long employeeId, LocalDate day, Long brandProcessId, DayStatus status) {
+
+        public Cell {
+            if (status == null) {
+                throw new IllegalArgumentException("status is required");
+            }
+            if ((status == DayStatus.WORKING) != (brandProcessId != null)) {
+                throw new IllegalArgumentException(
+                        "WORKING requires a brand-process, and only WORKING may carry one: employee "
+                                + employeeId + " on " + day + " is " + status);
+            }
+        }
+
         public boolean off() {
-            return brandProcessId == null;
+            return status != DayStatus.WORKING;
         }
     }
 
     public long offDays(long employeeId) {
         return cells.stream().filter(c -> c.employeeId() == employeeId && c.off()).count();
+    }
+
+    public long daysWith(DayStatus status) {
+        return cells.stream().filter(c -> c.status() == status).count();
     }
 }

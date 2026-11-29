@@ -2,6 +2,7 @@ package in.datastraw.roster.validation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import in.datastraw.roster.engine.DayStatus;
 import in.datastraw.roster.engine.DemandGrid;
 import in.datastraw.roster.engine.EngineInput;
 import in.datastraw.roster.engine.RosterGenerator;
@@ -84,7 +85,7 @@ class RosterValidatorTest {
         RosterPlan generated = new RosterGenerator().generate(input);
 
         List<RosterPlan.Cell> cells = new ArrayList<>(generated.cells());
-        cells.add(new RosterPlan.Cell(1, LocalDate.of(2026, 3, 10), 2L));
+        cells.add(new RosterPlan.Cell(1, LocalDate.of(2026, 3, 10), 2L, DayStatus.WORKING));
         RosterPlan tampered = new RosterPlan(generated.month(), cells,
                 generated.score(), generated.feasibility());
 
@@ -127,7 +128,8 @@ class RosterValidatorTest {
     private static RosterPlan replace(RosterPlan plan, long employeeId, LocalDate day, Long brandProcessId) {
         List<RosterPlan.Cell> cells = plan.cells().stream()
                 .map(c -> c.employeeId() == employeeId && c.day().equals(day)
-                        ? new RosterPlan.Cell(employeeId, day, brandProcessId)
+                        ? new RosterPlan.Cell(employeeId, day, brandProcessId,
+                                brandProcessId == null ? DayStatus.WEEKLY_OFF : DayStatus.WORKING)
                         : c)
                 .toList();
         return new RosterPlan(plan.month(), cells, plan.score(), plan.feasibility());

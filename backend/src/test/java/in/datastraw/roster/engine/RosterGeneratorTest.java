@@ -91,6 +91,25 @@ class RosterGeneratorTest {
                 .allMatch(c -> c.brandProcessId() != null && c.brandProcessId() >= 1 && c.brandProcessId() <= 3);
     }
 
+    @Test
+    void everyNonWorkingDayCarriesAReasonAndEveryWorkingDayAProcess() {
+        LocalDate from = LocalDate.of(2026, 3, 10);
+        LocalDate to = LocalDate.of(2026, 3, 12);
+        RosterPlan plan = new RosterGenerator().generate(
+                aurelia(List.of(new EngineInput.LeaveDef(1, from, to))));
+
+        assertThat(plan.cells())
+                .allMatch(c -> (c.status() == DayStatus.WORKING) == (c.brandProcessId() != null));
+        assertThat(plan.cells())
+                .filteredOn(c -> c.employeeId() == 1)
+                .filteredOn(c -> !c.day().isBefore(from) && !c.day().isAfter(to))
+                .allMatch(c -> c.status() == DayStatus.LEAVE);
+        assertThat(plan.daysWith(DayStatus.LEAVE)).isEqualTo(3);
+        assertThat(plan.daysWith(DayStatus.WORKING))
+                .as("one employee, 31 days, five weekly offs and three leave days")
+                .isEqualTo(23);
+    }
+
     // ---------- fixtures ----------
 
     /** Aurelia Skincare: one employee covering CS (365), ACC (all but holidays) and NDR (Mon-Sat). */
