@@ -9,7 +9,6 @@ import in.datastraw.roster.engine.DayStatus;
 import in.datastraw.roster.engine.EngineInput;
 import in.datastraw.roster.engine.RosterGenerator;
 import in.datastraw.roster.engine.RosterPlan;
-import in.datastraw.roster.repository.EmployeeRepository;
 import in.datastraw.roster.repository.RosterCoverageRepository;
 import in.datastraw.roster.repository.RosterDayRepository;
 import in.datastraw.roster.repository.RosterRepository;
@@ -65,9 +64,6 @@ class RosterPipelineIT {
 
     @Autowired
     private RosterCoverageRepository coverage;
-
-    @Autowired
-    private EmployeeRepository employees;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -168,8 +164,8 @@ class RosterPipelineIT {
         Integer invariantViolations = jdbc.queryForObject("""
                 select count(*) from roster_day
                 where roster_id = ?
-                  and ((status = 'WORKING' and brand_id is null)
-                    or (status <> 'WORKING' and brand_id is not null))
+                  and ((status = 'WORKING' and (brand_id is null or brand_process_id is null))
+                    or (status <> 'WORKING' and (brand_id is not null or brand_process_id is not null)))
                 """, Integer.class, rosterId);
         assertThat(invariantViolations).isZero();
 

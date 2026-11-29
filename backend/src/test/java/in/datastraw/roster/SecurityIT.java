@@ -1,0 +1,306 @@
+package in.datastraw.roster;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import in.datastraw.roster.domain.LeaveRequest;
+import in.datastraw.roster.repository.LeaveRequestRepository;
+import in.datastraw.roster.repository.RosterRepository;
+import in.datastraw.roster.service.RosterPipelineService;
+import jakarta.servlet.http.Cookie;
+import java.nio.charset.StandardCharsets;
+import java.time.YearMonth;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * Proves the security claims against the real application context and MySQL.
+ *
+ * The tests deliberately use the public HTTP surface, not the services directly, so a
+ * missing @PreAuthorize or a forgotten scope filter fails here instead of in review.
+ *
+ * The application uses Spring Session JDBC, so the authenticated session lives in MySQL
+ * and is addressed by the SESSION cookie. MockMvc does not follow cookies on its own, so
+ * a logged-in client must replay both that cookie and the CSRF cookie on every request.
+ */
+@Import(TestcontainersConfiguration.class)
+@SpringBootTest
+@AutoConfigureMockMvc
+class SecurityIT {
+
+    private static final String APRIL = "2026-04";
+    private static final YearMonth APRIL_MONTH = YearMonth.of(2026, 4);
+
+    private static final String ADMIN = "admin@datastraw.in";
+    private static final String ADMIN_PASSWORD = "Admin@12345";
+    private static final String ALPHA_LEAD = "alpha.lead@datastraw.in";
+    private static final String POD_LEAD_PASSWORD = "PodLead@12345";
+    private static final String EMPLOYEE = "employee@datastraw.in";
+    private static final String EMPLOYEE_PASSWORD = "Employee@12345";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private RosterPipelineService pipeline;
+
+    @Autowired
+    private RosterRepository rosters;
+
+    @Autowired
+    private LeaveRequestRepository leaves;
+
+    @BeforeEach
+    void ensureAprilRoster() {
+        if (rosters.findByRosterMonthOrderByVersionDesc(APRIL).isEmpty()) {
+            pipeline.generateAndPersist(APRIL_MONTH, 20260401L);
+        }
+    }
+
+    @Test
+    void unauthenticatedApiRequestReturnsProblemJson() throws Exception {
+        mockMvc.perform(get("/api/rosters/" + APRIL))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void loginWithoutCsrfTokenIsRejected() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody(ADMIN, ADMIN_PASSWORD)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminSeesTheWholeAprilRoster() throws Exception {
+        Client admin = login(ADMIN, ADMIN_PASSWORD);
+        JsonNode view = getJson(admin, "/api/rosters/" + APRIL);
+
+        assertThat(view.get("employees").size()).isEqualTo(32);
+        assertThat(view.get("days").size()).isEqualTo(30);
+        assertThat(view.get("cells").size()).isEqualTo(32 * 30);
+        assertThat(view.get("coverage").get("required").asInt()).isPositive();
+    }
+
+    @Test
+    void employeeSeesOnlyTheirOwnRowAndNoCoverageReport() throws Exception {
+        Client employee = login(EMPLOYEE, EMPLOYEE_PASSWORD);
+        JsonNode view = getJson(employee, "/api/rosters/" + APRIL);
+
+        assertThat(view.get("employees").size()).isEqualTo(1);
+        assertThat(view.get("employees").get(0).get("id").asLong()).isEqualTo(7L);
+        assertThat(view.get("cells").size()).isEqualTo(30);
+        assertThat(view.get("coverage")).isNull();
+
+        mockMvc.perform(withSession(get("/api/rosters/" + APRIL + "/coverage"), employee))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void podLeadCannotEditAnotherPodsCell() throws Exception {
+        Client alphaLead = login(ALPHA_LEAD, POD_LEAD_PASSWORD);
+        JsonNode view = getJson(alphaLead, "/api/rosters/" + APRIL);
+        int version = view.get("version").asInt();
+        int rowVersion = view.get("rowVersion").asInt();
+
+        // Employee 12 is in Beta's pod; Alpha's lead must not touch it.
+        MvcResult result = patchCell(alphaLead, APRIL, version, 12L, "2026-04-01",
+                "WEEKLY_OFF", null, rowVersion);
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    void adminEditBumpsRowVersionAndStaleWriteIsRejected() throws Exception {
+        Client admin = login(ADMIN, ADMIN_PASSWORD);
+        JsonNode view = getJson(admin, "/api/rosters/" + APRIL);
+        int version = view.get("version").asInt();
+        int rowVersion = view.get("rowVersion").asInt();
+        JsonNode cell = view.get("cells").get(0);
+
+        MvcResult first = patchCell(admin, APRIL, version,
+                cell.get("employeeId").asLong(), cell.get("day").asText(),
+                "WEEKLY_OFF", null, rowVersion);
+        assertThat(first.getResponse().getStatus()).isEqualTo(200);
+
+        MvcResult stale = patchCell(admin, APRIL, version,
+                cell.get("employeeId").asLong(), cell.get("day").asText(),
+                "WEEKLY_OFF", null, rowVersion);
+        assertThat(stale.getResponse().getStatus()).isEqualTo(409);
+    }
+
+    @Test
+    void publishIsRejectedWhileBlockingConflictsRemain() throws Exception {
+        Client admin = login(ADMIN, ADMIN_PASSWORD);
+        JsonNode view = getJson(admin, "/api/rosters/" + APRIL);
+        int version = view.get("version").asInt();
+        int rowVersion = view.get("rowVersion").asInt();
+
+        // Removing a working cell is the simplest deterministic way to create a gap.
+        JsonNode cells = view.get("cells");
+        for (int i = 0; i < cells.size(); i++) {
+            JsonNode cell = cells.get(i);
+            if (!"WORKING".equals(cell.get("status").asText())) {
+                continue;
+            }
+            MvcResult edit = patchCell(admin, APRIL, version,
+                    cell.get("employeeId").asLong(), cell.get("day").asText(),
+                    "WEEKLY_OFF", null, rowVersion);
+            assertThat(edit.getResponse().getStatus()).isEqualTo(200);
+            rowVersion++;
+            JsonNode conflicts = getJson(admin,
+                    "/api/rosters/" + APRIL + "/conflicts?version=" + version);
+            if (conflicts.get("summary").get("blockers").asInt() > 0) {
+                break;
+            }
+        }
+
+        MvcResult publish = mockMvc.perform(withSession(
+                        post("/api/rosters/" + APRIL + "/publish")
+                                .param("version", Integer.toString(version)), admin))
+                .andReturn();
+        assertThat(publish.getResponse().getStatus()).isEqualTo(422);
+    }
+
+    @Test
+    void malformedMonthIsRejectedBeforeItReachesSql() throws Exception {
+        Client admin = login(ADMIN, ADMIN_PASSWORD);
+        mockMvc.perform(withSession(get("/api/rosters/{month}", "2026-04' OR '1'='1"), admin))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void unknownJsonFieldIsRejected() throws Exception {
+        Client admin = login(ADMIN, ADMIN_PASSWORD);
+        mockMvc.perform(withSession(post("/api/rosters/" + APRIL + "/generate"), admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"seed\":1,\"role\":\"ADMIN\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void repeatedFailedLoginsAreThrottled() throws Exception {
+        String email = "nobody-" + UUID.randomUUID() + "@datastraw.in";
+        Cookie csrf = csrfCookie();
+        for (int i = 0; i < 5; i++) {
+            mockMvc.perform(post("/api/auth/login")
+                            .cookie(csrf)
+                            .header("X-XSRF-TOKEN", csrf.getValue())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(loginBody(email, "Wrong@12345")))
+                    .andExpect(status().isUnauthorized());
+        }
+        mockMvc.perform(post("/api/auth/login")
+                        .cookie(csrf)
+                        .header("X-XSRF-TOKEN", csrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody(email, "Wrong@12345")))
+                .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    void podLeadCannotApproveAnotherPodsLeave() throws Exception {
+        Client alphaLead = login(ALPHA_LEAD, POD_LEAD_PASSWORD);
+        LeaveRequest pending = leaves.findAllByOrderByFromDateAscIdAsc().stream()
+                .filter(leave -> "PENDING".equals(leave.getStatus()) && leave.getEmployeeId() == 13L)
+                .findFirst()
+                .orElseThrow();
+
+        mockMvc.perform(withSession(patch("/api/leave/{id}", pending.getId()), alphaLead)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"APPROVED\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    /**
+     * The state a browser keeps between requests: the session cookie plus the CSRF cookie.
+     * A servlet session is carried too, so the helper also works if Spring Session is
+     * switched off for a deployment.
+     */
+    private record Client(Cookie session, Cookie csrf, MockHttpSession servletSession) {
+    }
+
+    private Client login(String email, String password) throws Exception {
+        Cookie csrf = csrfCookie();
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
+                        .cookie(csrf)
+                        .header("X-XSRF-TOKEN", csrf.getValue())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody(email, password)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Cookie session = result.getResponse().getCookie("SESSION");
+        assertThat(session).as("Spring Session cookie issued at login").isNotNull();
+        MockHttpSession servletSession =
+                (MockHttpSession) result.getRequest().getSession(false);
+        return new Client(session, csrf, servletSession);
+    }
+
+    private static MockHttpServletRequestBuilder withSession(
+            MockHttpServletRequestBuilder builder, Client client) {
+        builder.cookie(client.session()).cookie(client.csrf());
+        builder.header("X-XSRF-TOKEN", client.csrf().getValue());
+        if (client.servletSession() != null) {
+            builder.session(client.servletSession());
+        }
+        return builder;
+    }
+
+    private Cookie csrfCookie() throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/auth/me"))
+                .andExpect(status().isOk())
+                .andReturn();
+        Cookie cookie = result.getResponse().getCookie("XSRF-TOKEN");
+        assertThat(cookie).isNotNull();
+        return cookie;
+    }
+
+    private JsonNode getJson(Client client, String url) throws Exception {
+        MvcResult result = mockMvc.perform(withSession(get(url), client))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(
+                result.getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    private MvcResult patchCell(Client client, String month, int version,
+            long employeeId, String day, String status, Long brandProcessId, int rowVersion)
+            throws Exception {
+        String body = "{\"employeeId\":" + employeeId
+                + ",\"day\":\"" + day + "\""
+                + ",\"status\":\"" + status + "\""
+                + ",\"brandProcessId\":" + (brandProcessId == null ? "null" : brandProcessId)
+                + ",\"rowVersion\":" + rowVersion + "}";
+        return mockMvc.perform(withSession(
+                        patch("/api/rosters/" + month + "/cells")
+                                .param("version", Integer.toString(version)), client)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andReturn();
+    }
+
+    private static String loginBody(String email, String password) {
+        return "{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}";
+    }
+}

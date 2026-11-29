@@ -44,6 +44,18 @@ public class LeaveRequest {
     @Column(name = "override_blocker", nullable = false)
     private Boolean overrideBlocker;
 
+    @Column(name = "requested_at", insertable = false, updatable = false)
+    private java.time.LocalDateTime requestedAt;
+
+    @Column(name = "decided_by", insertable = false, updatable = false)
+    private Long decidedBy;
+
+    @Column(name = "decided_at", insertable = false, updatable = false)
+    private java.time.LocalDateTime decidedAt;
+
+    @Column(name = "decision_note", insertable = false, updatable = false)
+    private String decisionNote;
+
     protected LeaveRequest() {
     }
 
@@ -77,6 +89,22 @@ public class LeaveRequest {
 
     public Boolean getOverrideBlocker() {
         return overrideBlocker;
+    }
+
+    public java.time.LocalDateTime getRequestedAt() {
+        return requestedAt;
+    }
+
+    public Long getDecidedBy() {
+        return decidedBy;
+    }
+
+    public java.time.LocalDateTime getDecidedAt() {
+        return decidedAt;
+    }
+
+    public String getDecisionNote() {
+        return decisionNote;
     }
 
     public boolean isApproved() {

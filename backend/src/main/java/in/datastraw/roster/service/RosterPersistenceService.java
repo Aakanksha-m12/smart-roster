@@ -31,8 +31,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class RosterPersistenceService {
 
     private static final String DAY_SQL = """
-            INSERT INTO roster_day (roster_id, employee_id, day, status, brand_id, is_manual, note)
-            VALUES (?, ?, ?, ?, ?, FALSE, NULL)
+            INSERT INTO roster_day
+                (roster_id, employee_id, day, status, brand_id, brand_process_id, is_manual, note)
+            VALUES (?, ?, ?, ?, ?, ?, FALSE, NULL)
             """;
 
     private static final String COVERAGE_SQL = """
@@ -73,6 +74,7 @@ public class RosterPersistenceService {
         Map<Long, Map<LocalDate, Integer>> covered = new HashMap<>();
         for (RosterPlan.Cell cell : plan.cells()) {
             Long brandId = null;
+            Long brandProcessId = null;
             if (cell.status() == DayStatus.WORKING) {
                 brandId = brandByBrandProcess.get(cell.brandProcessId());
                 if (brandId == null) {
@@ -80,6 +82,7 @@ public class RosterPersistenceService {
                             "Plan contains brand-process " + cell.brandProcessId()
                                     + " which is not in the engine input");
                 }
+                brandProcessId = cell.brandProcessId();
                 covered.computeIfAbsent(cell.brandProcessId(), k -> new HashMap<>())
                         .merge(cell.day(), 1, Integer::sum);
             }
@@ -88,7 +91,8 @@ public class RosterPersistenceService {
                     cell.employeeId(),
                     Date.valueOf(cell.day()),
                     cell.status().name(),
-                    brandId
+                    brandId,
+                    brandProcessId
             });
         }
         jdbc.batchUpdate(DAY_SQL, dayRows);

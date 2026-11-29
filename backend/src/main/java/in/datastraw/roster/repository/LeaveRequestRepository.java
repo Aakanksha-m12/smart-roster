@@ -15,4 +15,6 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, Long
             String status, LocalDate to, LocalDate from);
 
     List<LeaveRequest> findByStatusOrderByIdAsc(String status);
+
+    List<LeaveRequest> findAllByOrderByFromDateAscIdAsc();
 }

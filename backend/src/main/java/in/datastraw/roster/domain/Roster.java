@@ -46,6 +46,23 @@ public class Roster {
     @Column(name = "gap_lower_bound")
     private Integer gapLowerBound;
 
+    /*
+     * Read-only projections of columns the database owns. Publishing and optimistic
+     * locking are performed with a single UPDATE ... WHERE row_version = ?, so the
+     * entity never needs a setter that could be used to skip those checks.
+     */
+    @Column(name = "generated_at", insertable = false, updatable = false)
+    private java.time.LocalDateTime generatedAt;
+
+    @Column(name = "published_at", insertable = false, updatable = false)
+    private java.time.LocalDateTime publishedAt;
+
+    @Column(name = "published_by", insertable = false, updatable = false)
+    private Long publishedBy;
+
+    @Column(name = "row_version", insertable = false, updatable = false)
+    private Integer rowVersion;
+
     protected Roster() {
     }
 
@@ -95,5 +112,21 @@ public class Roster {
 
     public Integer getGapLowerBound() {
         return gapLowerBound;
+    }
+
+    public java.time.LocalDateTime getGeneratedAt() {
+        return generatedAt;
+    }
+
+    public java.time.LocalDateTime getPublishedAt() {
+        return publishedAt;
+    }
+
+    public Long getPublishedBy() {
+        return publishedBy;
+    }
+
+    public Integer getRowVersion() {
+        return rowVersion;
     }
 }

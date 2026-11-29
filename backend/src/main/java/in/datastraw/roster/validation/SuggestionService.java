@@ -5,6 +5,7 @@ import in.datastraw.roster.engine.RosterPlan;
 
 import java.time.LocalDate;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -17,9 +18,10 @@ import java.util.Set;
  */
 public final class SuggestionService {
 
-    public Optional<String> suggest(EngineInput input, RosterPlan plan, long brandProcessId, LocalDate day) {
+    public Optional<String> suggest(EngineInput input, List<RosterPlan.Cell> cells,
+            long brandProcessId, LocalDate day) {
         Set<Long> busy = new HashSet<>();
-        for (RosterPlan.Cell cell : plan.cells()) {
+        for (RosterPlan.Cell cell : cells) {
             if (cell.day().equals(day) && !cell.off()) {
                 busy.add(cell.employeeId());
             }

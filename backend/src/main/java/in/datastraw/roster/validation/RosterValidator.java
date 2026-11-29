@@ -37,11 +37,19 @@ public final class RosterValidator {
     }
 
     public List<Conflict> validate(RosterPlan plan) {
+        return validate(plan.cells());
+    }
+
+    /**
+     * Validate cells loaded from the database, where there is no in-memory RosterPlan.
+     * The rules are identical; only the source of the cells changes.
+     */
+    public List<Conflict> validate(List<RosterPlan.Cell> cells) {
         List<Conflict> conflicts = new ArrayList<>();
         Map<Long, Map<LocalDate, Integer>> covered = new HashMap<>();
         Set<String> seen = new HashSet<>();
 
-        for (RosterPlan.Cell cell : plan.cells()) {
+        for (RosterPlan.Cell cell : cells) {
             if (cell.off()) {
                 continue;
             }
@@ -69,13 +77,13 @@ public final class RosterValidator {
             }
         }
 
-        coverageConflicts(plan, covered, conflicts);
-        employeeConflicts(plan, conflicts);
+        coverageConflicts(cells, covered, conflicts);
+        employeeConflicts(cells, conflicts);
         return List.copyOf(conflicts);
     }
 
-    private void coverageConflicts(RosterPlan plan, Map<Long, Map<LocalDate, Integer>> covered,
-            List<Conflict> conflicts) {
+    private void coverageConflicts(List<RosterPlan.Cell> cells,
+            Map<Long, Map<LocalDate, Integer>> covered, List<Conflict> conflicts) {
         for (EngineInput.BrandProcessDef bp : input.brandProcesses()) {
             Map<LocalDate, Integer> perDay = covered.getOrDefault(bp.id(), Map.of());
             for (LocalDate day : grid.days()) {
@@ -90,7 +98,7 @@ public final class RosterValidator {
                 ConflictType type = have == 0
                         ? ConflictType.UNCOVERED_SLOT
                         : ConflictType.UNDER_MIN_HEADCOUNT;
-                String backup = suggestions.suggest(input, plan, bp.id(), day).orElse(null);
+                String backup = suggestions.suggest(input, cells, bp.id(), day).orElse(null);
                 conflicts.add(Conflict.of(type, day, null, bp.id(), required - have,
                         "Brand-process " + bp.id() + " needs " + required + " on " + day
                                 + " but has " + have,
@@ -100,22 +108,22 @@ public final class RosterValidator {
         }
     }
 
-    private void employeeConflicts(RosterPlan plan, List<Conflict> conflicts) {
+    private void employeeConflicts(List<RosterPlan.Cell> cells, List<Conflict> conflicts) {
         Map<Long, List<RosterPlan.Cell>> byEmployee = new HashMap<>();
-        for (RosterPlan.Cell cell : plan.cells()) {
+        for (RosterPlan.Cell cell : cells) {
             byEmployee.computeIfAbsent(cell.employeeId(), k -> new ArrayList<>()).add(cell);
         }
 
         for (EngineInput.EmployeeDef employee : input.employees()) {
-            List<RosterPlan.Cell> cells = new ArrayList<>(
+            List<RosterPlan.Cell> employeeCells = new ArrayList<>(
                     byEmployee.getOrDefault(employee.id(), List.of()));
-            cells.sort(Comparator.comparing(RosterPlan.Cell::day));
+            employeeCells.sort(Comparator.comparing(RosterPlan.Cell::day));
 
             int run = 0;
             int longest = 0;
             int offs = 0;
             int missed = 0;
-            for (RosterPlan.Cell cell : cells) {
+            for (RosterPlan.Cell cell : employeeCells) {
                 if (!cell.off()) {
                     run++;
                     longest = Math.max(longest, run);

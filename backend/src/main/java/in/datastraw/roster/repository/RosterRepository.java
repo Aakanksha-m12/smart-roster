@@ -15,4 +15,6 @@ public interface RosterRepository extends JpaRepository<Roster, Long> {
     List<Roster> findByRosterMonthOrderByVersionDesc(String month);
 
     Optional<Roster> findByRosterMonthAndVersion(String month, int version);
+
+    List<Roster> findAllByOrderByRosterMonthDescVersionDesc();
 }

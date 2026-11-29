@@ -38,6 +38,9 @@ public class RosterDay {
     @Column(name = "brand_id")
     private Long brandId;
 
+    @Column(name = "brand_process_id")
+    private Long brandProcessId;
+
     @Column(name = "is_manual", nullable = false)
     private Boolean manual;
 
@@ -48,12 +51,13 @@ public class RosterDay {
     }
 
     public RosterDay(Long rosterId, Long employeeId, LocalDate day, String status,
-            Long brandId, String note) {
+            Long brandId, Long brandProcessId, String note) {
         this.rosterId = rosterId;
         this.employeeId = employeeId;
         this.day = day;
         this.status = status;
         this.brandId = brandId;
+        this.brandProcessId = brandProcessId;
         this.manual = false;
         this.note = note;
     }
@@ -80,6 +84,10 @@ public class RosterDay {
 
     public Long getBrandId() {
         return brandId;
+    }
+
+    public Long getBrandProcessId() {
+        return brandProcessId;
     }
 
     public Boolean getManual() {
