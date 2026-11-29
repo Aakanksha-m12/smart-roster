@@ -1,0 +1,207 @@
+package in.datastraw.roster.validation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import in.datastraw.roster.engine.DemandGrid;
+import in.datastraw.roster.engine.EngineInput;
+import in.datastraw.roster.engine.RosterGenerator;
+import in.datastraw.roster.engine.RosterPlan;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class RosterValidatorTest {
+
+    private static final YearMonth MARCH_2026 = YearMonth.of(2026, 3);
+    private static final int MASK_ALL = 127;
+    private static final int MASK_MON_SAT = 63;
+    private static final int MASK_TUE_SUN = 126;
+
+    @Test
+    void everyUncoveredSlotIsReportedWithItsDeficit() {
+        EngineInput input = aurelia(List.of());
+        RosterPlan plan = new RosterGenerator().generate(input);
+
+        List<Conflict> conflicts = validate(input, plan);
+
+        int missing = conflicts.stream()
+                .filter(c -> c.type() == ConflictType.UNCOVERED_SLOT
+                        || c.type() == ConflictType.UNDER_MIN_HEADCOUNT)
+                .mapToInt(Conflict::count)
+                .sum();
+        assertThat(missing)
+                .as("86 required slots minus the 26 days one person can work")
+                .isEqualTo(60);
+        assertThat(conflicts)
+                .filteredOn(c -> c.type() == ConflictType.UNCOVERED_SLOT)
+                .allMatch(Conflict::isBlocker);
+    }
+
+    @Test
+    void partialCoverageIsUnderMinNotUncovered() {
+        EngineInput input = twoPeopleOnOneProcess();
+        RosterPlan plan = new RosterGenerator().generate(input);
+
+        List<Conflict> conflicts = validate(input, plan);
+
+        assertThat(conflicts)
+                .filteredOn(c -> c.type() == ConflictType.UNDER_MIN_HEADCOUNT)
+                .isNotEmpty();
+        assertThat(conflicts.stream()
+                .filter(c -> c.type() == ConflictType.UNCOVERED_SLOT
+                        || c.type() == ConflictType.UNDER_MIN_HEADCOUNT)
+                .mapToInt(Conflict::count)
+                .sum())
+                .isEqualTo(10);
+    }
+
+    @Test
+    void workingOnApprovedLeaveIsABlocker() {
+        LocalDate onLeave = LocalDate.of(2026, 3, 10);
+        EngineInput input = aurelia(List.of(new EngineInput.LeaveDef(1, onLeave, onLeave)));
+        RosterPlan generated = new RosterGenerator().generate(input);
+
+        RosterPlan tampered = replace(generated, 1, onLeave, 1L);
+        List<Conflict> conflicts = validate(input, tampered);
+
+        assertThat(conflicts)
+                .filteredOn(c -> c.type() == ConflictType.LEAVE_CLASH)
+                .singleElement()
+                .satisfies(c -> {
+                    assertThat(c.severity()).isEqualTo(Severity.BLOCKER);
+                    assertThat(c.day()).isEqualTo(onLeave);
+                    assertThat(c.employeeId()).isEqualTo(1L);
+                });
+    }
+
+    @Test
+    void theSameEmployeeTwiceOnOneDayIsADoubleBooking() {
+        EngineInput input = aurelia(List.of());
+        RosterPlan generated = new RosterGenerator().generate(input);
+
+        List<RosterPlan.Cell> cells = new ArrayList<>(generated.cells());
+        cells.add(new RosterPlan.Cell(1, LocalDate.of(2026, 3, 10), 2L));
+        RosterPlan tampered = new RosterPlan(generated.month(), cells,
+                generated.score(), generated.feasibility());
+
+        assertThat(validate(input, tampered))
+                .filteredOn(c -> c.type() == ConflictType.DOUBLE_BOOKED)
+                .singleElement()
+                .satisfies(c -> assertThat(c.severity()).isEqualTo(Severity.BLOCKER));
+    }
+
+    @Test
+    void aFullyCoveredRosterHasNoConflictsAtAll() {
+        EngineInput input = twoClosedProcesses();
+        RosterPlan plan = new RosterGenerator().generate(input);
+
+        assertThat(validate(input, plan)).isEmpty();
+    }
+
+    @Test
+    void aGapComesWithTheNameOfAnAvailableBackup() {
+        LocalDate gap = LocalDate.of(2026, 3, 10);
+        EngineInput input = backupOnWeeklyOff(gap);
+        RosterPlan plan = new RosterGenerator().generate(input);
+
+        Conflict uncovered = validate(input, plan).stream()
+                .filter(c -> c.type() == ConflictType.UNCOVERED_SLOT && gap.equals(c.day()))
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(uncovered.suggestion())
+                .as("Employee 1 is on leave, so the only candidate left is Employee 2")
+                .isEqualTo("Cover with Employee 2");
+    }
+
+    // ---------- fixtures ----------
+
+    private static List<Conflict> validate(EngineInput input, RosterPlan plan) {
+        return new RosterValidator(input, new DemandGrid(input)).validate(plan);
+    }
+
+    private static RosterPlan replace(RosterPlan plan, long employeeId, LocalDate day, Long brandProcessId) {
+        List<RosterPlan.Cell> cells = plan.cells().stream()
+                .map(c -> c.employeeId() == employeeId && c.day().equals(day)
+                        ? new RosterPlan.Cell(employeeId, day, brandProcessId)
+                        : c)
+                .toList();
+        return new RosterPlan(plan.month(), cells, plan.score(), plan.feasibility());
+    }
+
+    /** One employee covering CS (365), ACC (all but holidays) and NDR (Mon-Sat). */
+    private static EngineInput aurelia(List<EngineInput.LeaveDef> leaves) {
+        return new EngineInput(
+                MARCH_2026,
+                List.of(
+                        new EngineInput.BrandProcessDef(1, 1, 1, MASK_ALL, true, 1, 10),
+                        new EngineInput.BrandProcessDef(2, 1, 2, MASK_ALL, false, 1, 20),
+                        new EngineInput.BrandProcessDef(3, 1, 3, MASK_MON_SAT, false, 1, 30)),
+                List.of(employee(1, "Employee 1", Set.of(DayOfWeek.SUNDAY))),
+                List.of(assignment(1, 1), assignment(1, 2), assignment(1, 3)),
+                leaves,
+                List.of(new EngineInput.HolidayDef(LocalDate.of(2026, 3, 4), null)),
+                List.of(), List.of(),
+                EngineInput.ScoringWeights.defaults(), 1234L);
+    }
+
+    /** One process needing two people every day, staffed by exactly two. */
+    private static EngineInput twoPeopleOnOneProcess() {
+        return new EngineInput(
+                MARCH_2026,
+                List.of(new EngineInput.BrandProcessDef(10, 99, 1, MASK_ALL, true, 2, 10)),
+                List.of(
+                        employee(1, "Employee 1", Set.of(DayOfWeek.SUNDAY)),
+                        employee(2, "Employee 2", Set.of(DayOfWeek.SATURDAY))),
+                List.of(assignment(1, 10), assignment(2, 10)),
+                List.of(), List.of(), List.of(), List.of(),
+                EngineInput.ScoringWeights.defaults(), 42L);
+    }
+
+    /** Two processes, each closed on its owner's off day, so coverage is complete. */
+    private static EngineInput twoClosedProcesses() {
+        return new EngineInput(
+                MARCH_2026,
+                List.of(
+                        new EngineInput.BrandProcessDef(20, 50, 1, MASK_MON_SAT, true, 1, 10),
+                        new EngineInput.BrandProcessDef(21, 51, 1, MASK_TUE_SUN, true, 1, 20)),
+                List.of(
+                        employee(1, "Employee 1", Set.of(DayOfWeek.SUNDAY)),
+                        employee(2, "Employee 2", Set.of(DayOfWeek.MONDAY))),
+                List.of(assignment(1, 20), assignment(2, 21)),
+                List.of(), List.of(), List.of(), List.of(),
+                EngineInput.ScoringWeights.defaults(), 7L);
+    }
+
+    /**
+     * One process with two owners. Employee 1 is on leave on the gap day and Employee 2
+     * happens to be on their weekly off that same day, so the gap is real and the only
+     * person who could take it is the one on the weekly off.
+     */
+    private static EngineInput backupOnWeeklyOff(LocalDate leave) {
+        return new EngineInput(
+                MARCH_2026,
+                List.of(new EngineInput.BrandProcessDef(20, 50, 1, MASK_ALL, true, 1, 10)),
+                List.of(
+                        employee(1, "Employee 1", Set.of(DayOfWeek.SUNDAY)),
+                        employee(2, "Employee 2", Set.of(DayOfWeek.TUESDAY))),
+                List.of(assignment(1, 20), assignment(2, 20)),
+                List.of(new EngineInput.LeaveDef(1, leave, leave)),
+                List.of(), List.of(), List.of(),
+                EngineInput.ScoringWeights.defaults(), 11L);
+    }
+
+    private static EngineInput.EmployeeDef employee(long id, String name, Set<DayOfWeek> preferred) {
+        return new EngineInput.EmployeeDef(
+                id, name, 1, EngineInput.WeeklyOffRule.ROLLING_7, 1, preferred, true);
+    }
+
+    private static EngineInput.AssignmentDef assignment(long employeeId, long brandProcessId) {
+        return new EngineInput.AssignmentDef(
+                employeeId, brandProcessId, 100, true, LocalDate.of(2026, 1, 1), null);
+    }
+}

@@ -5,8 +5,12 @@ import java.time.YearMonth;
 import java.util.List;
 
 /**
- * The engine's output: one cell per employee per day. A null brandId means the
- * employee is off that day, whether for a weekly off, approved leave or a block.
+ * The engine's output: one cell per employee per day.
+ *
+ * A cell carries the brand-PROCESS the employee served, because demand is keyed on
+ * brand_process (one brand can run several processes with different calendars and
+ * minimum headcounts). A null value means the employee is off that day, whether for a
+ * weekly off, approved leave or a block.
  */
 public record RosterPlan(
         YearMonth month,
@@ -18,9 +22,9 @@ public record RosterPlan(
         cells = List.copyOf(cells);
     }
 
-    public record Cell(long employeeId, LocalDate day, Long brandId) {
+    public record Cell(long employeeId, LocalDate day, Long brandProcessId) {
         public boolean off() {
-            return brandId == null;
+            return brandProcessId == null;
         }
     }
 

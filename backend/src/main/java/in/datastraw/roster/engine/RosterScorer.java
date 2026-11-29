@@ -54,7 +54,7 @@ public final class RosterScorer {
         for (int e = 0; e < state.employeeCount(); e++) {
             int run = 0;
             for (int d = 0; d < state.dayCount(); d++) {
-                long brand = state.brandAt(e, d);
+                long brand = state.brandProcessAt(e, d);
                 LocalDate day = state.day(d);
                 if (brand != 0) {
                     Integer idx = bpIndex.get(brand);

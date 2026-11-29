@@ -11,9 +11,9 @@ import java.util.Map;
  *
  * Three independent facts per employee-day, which is why they are three arrays:
  *
- *   brand[e][d]     - the brand served that day, or 0 when none is assigned yet
- *   weeklyOff[e][d] - the weekly rest day chosen by OffPlacer
- *   blocked[e][d]   - approved leave or an availability block
+ *   brandProcess[e][d] - the brand-process served that day, or 0 when none yet
+ *   weeklyOff[e][d]    - the weekly rest day chosen by OffPlacer
+ *   blocked[e][d]      - approved leave or an availability block
  *
  * "Off" and "not yet assigned" must never collapse into the same value: if they do,
  * the assigner happily fills a day that was just marked as somebody's weekly off.
@@ -25,7 +25,7 @@ public final class RosterState {
     private final List<EngineInput.EmployeeDef> employees;
     private final List<LocalDate> days;
     private final Map<Long, List<EngineInput.AssignmentDef>> assignmentsByEmployee;
-    private final long[][] brand;
+    private final long[][] brandProcess;
     private final boolean[][] weeklyOff;
     private final boolean[][] blocked;
 
@@ -37,7 +37,7 @@ public final class RosterState {
         for (EngineInput.AssignmentDef a : input.assignments()) {
             assignmentsByEmployee.computeIfAbsent(a.employeeId(), k -> new ArrayList<>()).add(a);
         }
-        this.brand = new long[employees.size()][days.size()];
+        this.brandProcess = new long[employees.size()][days.size()];
         this.weeklyOff = new boolean[employees.size()][days.size()];
         this.blocked = new boolean[employees.size()][days.size()];
     }
@@ -86,12 +86,12 @@ public final class RosterState {
         return employees.get(e).id();
     }
 
-    public long brandAt(int e, int d) {
-        return brand[e][d];
+    public long brandProcessAt(int e, int d) {
+        return brandProcess[e][d];
     }
 
-    public void setBrand(int e, int d, long brandId) {
-        brand[e][d] = brandId;
+    public void setBrandProcess(int e, int d, long brandProcessId) {
+        brandProcess[e][d] = brandProcessId;
     }
 
     public boolean isBlocked(int e, int d) {
@@ -108,7 +108,7 @@ public final class RosterState {
 
     /** True when this employee-day can still take a brand: not blocked, not off, not taken. */
     public boolean isAvailable(int e, int d) {
-        return !blocked[e][d] && !weeklyOff[e][d] && brand[e][d] == 0;
+        return !blocked[e][d] && !weeklyOff[e][d] && brandProcess[e][d] == 0;
     }
 
     /** Weekly offs actually taken. Leave and blocks are excluded by construction. */
@@ -125,7 +125,7 @@ public final class RosterState {
     /** Consecutive working days immediately before day d. */
     public int streakBefore(int e, int d) {
         int run = 0;
-        for (int i = d - 1; i >= 0 && brand[e][i] != 0; i--) {
+        for (int i = d - 1; i >= 0 && brandProcess[e][i] != 0; i--) {
             run++;
         }
         return run;
@@ -134,7 +134,7 @@ public final class RosterState {
     public int weekendShifts(int e) {
         int count = 0;
         for (int d = 0; d < days.size(); d++) {
-            if (brand[e][d] != 0 && isWeekend(days.get(d))) {
+            if (brandProcess[e][d] != 0 && isWeekend(days.get(d))) {
                 count++;
             }
         }
@@ -164,8 +164,8 @@ public final class RosterState {
 
     public RosterState copy() {
         RosterState copy = new RosterState(input, days);
-        for (int e = 0; e < brand.length; e++) {
-            System.arraycopy(brand[e], 0, copy.brand[e], 0, brand[e].length);
+        for (int e = 0; e < brandProcess.length; e++) {
+            System.arraycopy(brandProcess[e], 0, copy.brandProcess[e], 0, brandProcess[e].length);
             System.arraycopy(weeklyOff[e], 0, copy.weeklyOff[e], 0, weeklyOff[e].length);
             System.arraycopy(blocked[e], 0, copy.blocked[e], 0, blocked[e].length);
         }
@@ -173,8 +173,8 @@ public final class RosterState {
     }
 
     public void replaceWith(RosterState other) {
-        for (int e = 0; e < brand.length; e++) {
-            System.arraycopy(other.brand[e], 0, brand[e], 0, brand[e].length);
+        for (int e = 0; e < brandProcess.length; e++) {
+            System.arraycopy(other.brandProcess[e], 0, brandProcess[e], 0, brandProcess[e].length);
             System.arraycopy(other.weeklyOff[e], 0, weeklyOff[e], 0, weeklyOff[e].length);
         }
     }
@@ -186,7 +186,7 @@ public final class RosterState {
                 cells.add(new RosterPlan.Cell(
                         employees.get(e).id(),
                         days.get(d),
-                        brand[e][d] == 0 ? null : Long.valueOf(brand[e][d])));
+                        brandProcess[e][d] == 0 ? null : Long.valueOf(brandProcess[e][d])));
             }
         }
         return cells;

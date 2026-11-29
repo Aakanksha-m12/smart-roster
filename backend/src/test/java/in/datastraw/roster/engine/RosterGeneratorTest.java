@@ -88,7 +88,7 @@ class RosterGeneratorTest {
 
         assertThat(plan.cells())
                 .filteredOn(c -> !c.off())
-                .allMatch(c -> c.brandId() != null && c.brandId() >= 1 && c.brandId() <= 3);
+                .allMatch(c -> c.brandProcessId() != null && c.brandProcessId() >= 1 && c.brandProcessId() <= 3);
     }
 
     // ---------- fixtures ----------

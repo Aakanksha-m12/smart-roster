@@ -63,8 +63,8 @@ public final class LocalSearch {
             return false;
         }
         int d = random.nextInt(state.dayCount());
-        long b1 = state.brandAt(e1, d);
-        long b2 = state.brandAt(e2, d);
+        long b1 = state.brandProcessAt(e1, d);
+        long b2 = state.brandProcessAt(e2, d);
         if (b1 == 0 || b2 == 0 || b1 == b2) {
             return false;
         }
@@ -72,8 +72,8 @@ public final class LocalSearch {
         if (!state.canServe(e2, b1, day) || !state.canServe(e1, b2, day)) {
             return false;
         }
-        state.setBrand(e1, d, b2);
-        state.setBrand(e2, d, b1);
+        state.setBrandProcess(e1, d, b2);
+        state.setBrandProcess(e2, d, b1);
         return true;
     }
 
@@ -82,7 +82,7 @@ public final class LocalSearch {
         int e = random.nextInt(state.employeeCount());
         int working = random.nextInt(state.dayCount());
         int free = random.nextInt(state.dayCount());
-        long brand = state.brandAt(e, working);
+        long brand = state.brandProcessAt(e, working);
         if (brand == 0 || state.isBlocked(e, working)) {
             return false;
         }
@@ -92,10 +92,10 @@ public final class LocalSearch {
         if (!state.canServe(e, brand, state.day(free))) {
             return false;
         }
-        state.setBrand(e, working, 0);
+        state.setBrandProcess(e, working, 0);
         state.setWeeklyOff(e, working, true);
         state.setWeeklyOff(e, free, false);
-        state.setBrand(e, free, brand);
+        state.setBrandProcess(e, free, brand);
         return true;
     }
 
@@ -111,7 +111,7 @@ public final class LocalSearch {
             }
             int have = 0;
             for (int e = 0; e < state.employeeCount(); e++) {
-                if (state.brandAt(e, d) == bp.id()) {
+                if (state.brandProcessAt(e, d) == bp.id()) {
                     have++;
                 }
             }
@@ -124,14 +124,14 @@ public final class LocalSearch {
         }
         EngineInput.BrandProcessDef target = deficits.get(random.nextInt(deficits.size()));
         int e = random.nextInt(state.employeeCount());
-        long current = state.brandAt(e, d);
+        long current = state.brandProcessAt(e, d);
         if (current == 0 || current == target.id()) {
             return false;
         }
         if (!state.canServe(e, target.id(), day)) {
             return false;
         }
-        state.setBrand(e, d, target.id());
+        state.setBrandProcess(e, d, target.id());
         return true;
     }
 }

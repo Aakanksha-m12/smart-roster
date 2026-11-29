@@ -43,7 +43,7 @@ public final class DayAssigner {
                     if (best < 0) {
                         break;
                     }
-                    state.setBrand(best, d, bp.id());
+                    state.setBrandProcess(best, d, bp.id());
                 }
             }
         }
@@ -52,7 +52,7 @@ public final class DayAssigner {
     private int countServing(RosterState state, int d, long brandProcessId) {
         int count = 0;
         for (int e = 0; e < state.employeeCount(); e++) {
-            if (state.brandAt(e, d) == brandProcessId) {
+            if (state.brandProcessAt(e, d) == brandProcessId) {
                 count++;
             }
         }
