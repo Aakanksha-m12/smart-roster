@@ -1,0 +1,58 @@
+spring:
+  application:
+    name: roster
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/rosterdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata}
+    username: ${DB_USER:roster_app}
+    password: ${DB_PASSWORD:apppw}
+    hikari:
+      maximum-pool-size: 5
+      pool-name: roster-pool
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: Asia/Kolkata
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+    user: ${FLYWAY_USER:roster_migrator}
+    password: ${FLYWAY_PASSWORD:migratorpw}
+  session:
+    jdbc:
+      initialize-schema: never
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+    default-property-inclusion: non_null
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          max-age: 365d
+
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: framework
+  error:
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  level:
+    root: INFO
+    in.datastraw.roster: INFO

@@ -1,0 +1,39 @@
+# ---------- Java / Maven ----------
+target/
+*.class
+*.log
+!.mvn/wrapper/maven-wrapper.jar
+
+# ---------- Node ----------
+node_modules/
+dist/
+dist-ssr/
+.vite/
+
+# ---------- Secrets ----------
+.env
+.env.local
+.env.*.local
+!.env.example
+/application-local.yml
+/application-prod.yml
+
+# ---------- IDE ----------
+.idea/
+*.iml
+*.ipr
+*.iws
+.classpath
+.project
+.settings/
+.factorypath
+.vscode/*
+!.vscode/extensions.json
+
+# ---------- OS ----------
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# ---------- React build copied into the jar ----------
+backend/src/main/resources/static/
