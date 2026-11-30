@@ -111,7 +111,8 @@ public class RosterController {
     @PostMapping("/{month}/publish")
     @PreAuthorize("hasRole('ADMIN')")
     public RosterSummary publish(@PathVariable String month,
-            @RequestParam(required = false) Integer version) {
-        return rosterCommand.publish(MonthParser.parse(month), version);
+            @RequestParam(required = false) Integer version,
+            @RequestParam(defaultValue = "false") boolean acknowledgeGaps) {
+        return rosterCommand.publish(MonthParser.parse(month), version, acknowledgeGaps);
     }
 }

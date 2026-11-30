@@ -150,7 +150,7 @@ class SecurityIT {
     }
 
     @Test
-    void publishIsRejectedWhileBlockingConflictsRemain() throws Exception {
+    void publishWithoutAcknowledgingCoverageGapsIsRejected() throws Exception {
         Client admin = login(ADMIN, ADMIN_PASSWORD);
         JsonNode view = getJson(admin, "/api/rosters/" + APRIL);
         int version = view.get("version").asInt();
@@ -180,6 +180,39 @@ class SecurityIT {
                                 .param("version", Integer.toString(version)), admin))
                 .andReturn();
         assertThat(publish.getResponse().getStatus()).isEqualTo(422);
+    }
+
+    /**
+     * Coverage demand in the seeded master data exceeds the people available, so a
+     * generated month always has uncovered slots. An administrator may still publish it
+     * by acknowledging that shortfall - the decision is audited - while a broken hard
+     * rule stays unpublishable.
+     */
+    @Test
+    void publishSucceedsOnceCoverageGapsAreAcknowledged() throws Exception {
+        YearMonth may = YearMonth.of(2026, 5);
+        pipeline.generateAndPersist(may, 20260501L);
+        Client admin = login(ADMIN, ADMIN_PASSWORD);
+
+        JsonNode conflicts = getJson(admin, "/api/rosters/2026-05/conflicts?version=1");
+        assertThat(conflicts.get("summary").get("blockers").asInt())
+                .as("the fixture must actually contain coverage blockers")
+                .isPositive();
+
+        MvcResult rejected = mockMvc.perform(withSession(
+                        post("/api/rosters/2026-05/publish").param("version", "1"), admin))
+                .andReturn();
+        assertThat(rejected.getResponse().getStatus()).isEqualTo(422);
+
+        MvcResult accepted = mockMvc.perform(withSession(
+                        post("/api/rosters/2026-05/publish")
+                                .param("version", "1")
+                                .param("acknowledgeGaps", "true"), admin))
+                .andReturn();
+        assertThat(accepted.getResponse().getStatus()).isEqualTo(200);
+        JsonNode body = objectMapper.readTree(
+                accepted.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        assertThat(body.get("status").asText()).isEqualTo("PUBLISHED");
     }
 
     @Test

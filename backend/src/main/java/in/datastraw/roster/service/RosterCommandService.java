@@ -27,6 +27,7 @@ import in.datastraw.roster.web.dto.RosterDtos.ConflictReport;
 import in.datastraw.roster.web.dto.RosterDtos.CoverageSummary;
 import in.datastraw.roster.web.dto.RosterDtos.GenerateResult;
 import in.datastraw.roster.web.dto.RosterDtos.RosterSummary;
+import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.LinkedHashSet;
@@ -53,6 +54,10 @@ public class RosterCommandService {
     private static final Set<String> EDITABLE_STATUSES = Set.of(
             "WORKING", "WEEKLY_OFF", "LEAVE", "UNAVAILABLE");
 
+    /** Conflict types that describe a coverage shortfall rather than a broken rule. */
+    private static final Set<String> COVERAGE_CONFLICT_TYPES = Set.of(
+            "UNCOVERED_SLOT", "UNDER_MIN_HEADCOUNT");
+
     private final RosterPipelineService pipeline;
     private final RosterQueryService rosterQuery;
     private final ConflictService conflictService;
@@ -67,13 +72,15 @@ public class RosterCommandService {
     private final EngineInputAssembler assembler;
     private final JdbcTemplate jdbc;
     private final AuditService audit;
+    private final EntityManager entityManager;
 
     public RosterCommandService(RosterPipelineService pipeline, RosterQueryService rosterQuery,
             ConflictService conflictService, RosterRepository rosters,
             RosterDayRepository rosterDays, RosterCoverageRepository coverage,
             EmployeeRepository employees, BrandProcessRepository brandProcesses,
             MasterDataLookup lookup, CurrentUserService currentUsers, ScopeGuard scopeGuard,
-            EngineInputAssembler assembler, JdbcTemplate jdbc, AuditService audit) {
+            EngineInputAssembler assembler, JdbcTemplate jdbc, AuditService audit,
+            EntityManager entityManager) {
         this.pipeline = pipeline;
         this.rosterQuery = rosterQuery;
         this.conflictService = conflictService;
@@ -88,6 +95,7 @@ public class RosterCommandService {
         this.assembler = assembler;
         this.jdbc = jdbc;
         this.audit = audit;
+        this.entityManager = entityManager;
     }
 
     @Transactional
@@ -276,8 +284,18 @@ public class RosterCommandService {
                 relevant);
     }
 
+    /**
+     * Publishes a draft.
+     *
+     * Two kinds of blocker are treated differently on purpose. Breaking a hard rule -
+     * somebody rostered on approved leave, double-booked, or on a process they are not
+     * assigned to - is always refused. A coverage shortfall is a business decision: the
+     * demand in the master data can exceed the people available, so an administrator may
+     * publish while explicitly accepting the gap. That decision is audited with the count,
+     * so it is never silent.
+     */
     @Transactional
-    public RosterSummary publish(YearMonth month, Integer version) {
+    public RosterSummary publish(YearMonth month, Integer version, boolean acknowledgeCoverageGaps) {
         CurrentUser user = currentUsers.require();
         Roster roster = rosterQuery.resolve(month, version);
         if (!"DRAFT".equals(roster.getStatus())) {
@@ -286,10 +304,27 @@ public class RosterCommandService {
         }
 
         ConflictReport report = conflictService.report(month, roster.getVersion());
-        if (report.summary().blockers() > 0) {
+        List<ConflictDto> integrityBlockers = report.conflicts().stream()
+                .filter(ConflictDto::blocker)
+                .filter(c -> !COVERAGE_CONFLICT_TYPES.contains(c.type()))
+                .toList();
+        long coverageBlockers = report.conflicts().stream()
+                .filter(ConflictDto::blocker)
+                .filter(c -> COVERAGE_CONFLICT_TYPES.contains(c.type()))
+                .count();
+
+        if (!integrityBlockers.isEmpty()) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "The roster has " + report.summary().blockers()
-                            + " blocking conflict(s) and cannot be published",
+                    "The roster breaks " + integrityBlockers.size()
+                            + " hard rule(s) - leave, double-booking or assignment - and cannot be "
+                            + "published",
+                    report);
+        }
+        if (coverageBlockers > 0 && !acknowledgeCoverageGaps) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "The roster leaves " + coverageBlockers
+                            + " required slot(s) uncovered. Publish only if that shortfall is "
+                            + "accepted",
                     report);
         }
 
@@ -310,8 +345,17 @@ public class RosterCommandService {
 
         audit.record("ROSTER_PUBLISHED", "roster", roster.getId(), Map.of(
                 "month", month.toString(),
-                "version", roster.getVersion()));
+                "version", roster.getVersion(),
+                "acknowledgedCoverageGaps", coverageBlockers));
 
+        /*
+         * The status change is issued as SQL so the "where status = 'DRAFT'" guard is
+         * atomic. The Roster loaded earlier in this transaction is therefore stale, so the
+         * persistence context is cleared before the response is built - otherwise the API
+         * would report DRAFT for a roster it just published.
+         */
+        entityManager.flush();
+        entityManager.clear();
         return rosterQuery.toSummary(rosters.findById(roster.getId()).orElseThrow());
     }
 }

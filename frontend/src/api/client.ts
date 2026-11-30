@@ -1,0 +1,255 @@
+import type {
+  CellEditRequest,
+  CellEditResult,
+  ConflictReport,
+  CoverageReport,
+  GenerateResult,
+  LeaveDecisionResult,
+  LeaveImpact,
+  LeaveRow,
+  MasterData,
+  Me,
+  RosterSummary,
+  RosterView,
+} from './types'
+
+/**
+ * A failed API call. The server always answers with RFC 7807 problem JSON, so the
+ * message shown to the user is the server's `detail`, never a raw stack trace.
+ */
+export class ApiError extends Error {
+  readonly status: number
+  readonly title: string
+  readonly detail: string
+  readonly details: unknown
+  readonly fieldErrors: Record<string, string>
+
+  constructor(
+    status: number,
+    title: string,
+    detail: string,
+    details?: unknown,
+    fieldErrors?: Record<string, string>,
+  ) {
+    super(detail || title)
+    this.name = 'ApiError'
+    this.status = status
+    this.title = title
+    this.detail = detail
+    this.details = details
+    this.fieldErrors = fieldErrors ?? {}
+  }
+}
+
+export function errorMessage(cause: unknown): string {
+  if (cause instanceof ApiError) {
+    const fields = Object.values(cause.fieldErrors)
+    if (fields.length > 0) {
+      return fields.join(' ')
+    }
+    return cause.detail || cause.title
+  }
+  if (cause instanceof Error && cause.message) {
+    return cause.message
+  }
+  return 'Something went wrong. Please try again.'
+}
+
+function readCookie(name: string): string | null {
+  const prefix = `${name}=`
+  for (const part of document.cookie.split(';')) {
+    const trimmed = part.trim()
+    if (!trimmed.startsWith(prefix)) {
+      continue
+    }
+    const raw = trimmed.slice(prefix.length)
+    try {
+      return decodeURIComponent(raw)
+    } catch {
+      return raw
+    }
+  }
+  return null
+}
+
+/**
+ * The CSRF cookie is written by the first GET. Asking for it here means a mutation
+ * issued immediately after a page load still carries a token instead of a 403.
+ */
+async function ensureCsrfCookie(): Promise<void> {
+  if (readCookie('XSRF-TOKEN')) {
+    return
+  }
+  await fetch('/api/auth/me', {
+    credentials: 'include',
+    headers: { Accept: 'application/json' },
+  })
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  let title = response.statusText || 'Request failed'
+  let detail = ''
+  let details: unknown
+  let fieldErrors: Record<string, string> = {}
+  try {
+    const body = (await response.json()) as Record<string, unknown>
+    if (typeof body.title === 'string') {
+      title = body.title
+    }
+    if (typeof body.detail === 'string') {
+      detail = body.detail
+    }
+    details = body.details
+    if (body.errors && typeof body.errors === 'object') {
+      fieldErrors = body.errors as Record<string, string>
+    }
+  } catch {
+    // A non-JSON error (proxy timeout, HTML error page) keeps the status text.
+  }
+  if (!detail) {
+    detail = title
+  }
+  return new ApiError(response.status, title, detail, details, fieldErrors)
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  const mutating = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'
+  if (mutating) {
+    await ensureCsrfCookie()
+  }
+
+  const headers = new Headers(init.headers)
+  headers.set('Accept', 'application/json')
+  if (init.body != null && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+  if (mutating) {
+    const token = readCookie('XSRF-TOKEN')
+    if (token) {
+      headers.set('X-XSRF-TOKEN', token)
+    }
+  }
+
+  const response = await fetch(path, { ...init, method, headers, credentials: 'include' })
+  if (!response.ok) {
+    throw await toApiError(response)
+  }
+  if (response.status === 204) {
+    return undefined as T
+  }
+  const text = await response.text()
+  return (text ? JSON.parse(text) : undefined) as T
+}
+
+function withVersion(path: string, version: number | null): string {
+  if (version == null) {
+    return path
+  }
+  return `${path}${path.includes('?') ? '&' : '?'}version=${version}`
+}
+
+function monthPath(month: string): string {
+  return encodeURIComponent(month)
+}
+
+/** Downloads through fetch so the session cookie and CSRF rules still apply. */
+export async function downloadCsv(path: string, fallbackName: string): Promise<void> {
+  const response = await fetch(path, {
+    credentials: 'include',
+    headers: { Accept: 'text/csv' },
+  })
+  if (!response.ok) {
+    throw await toApiError(response)
+  }
+  const blob = await response.blob()
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)
+  const filename = match ? decodeURIComponent(match[1]) : fallbackName
+
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+}
+
+export const api = {
+  me: () => request<Me>('/api/auth/me'),
+
+  login: (email: string, password: string) =>
+    request<Me>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+
+  logout: () => request<void>('/api/auth/logout', { method: 'POST' }),
+
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<void>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  listRosters: () => request<RosterSummary[]>('/api/rosters'),
+
+  versions: (month: string) =>
+    request<RosterSummary[]>(`/api/rosters/${monthPath(month)}/versions`),
+
+  getRoster: (month: string, version: number | null) =>
+    request<RosterView>(withVersion(`/api/rosters/${monthPath(month)}`, version)),
+
+  coverage: (month: string, version: number | null) =>
+    request<CoverageReport>(withVersion(`/api/rosters/${monthPath(month)}/coverage`, version)),
+
+  conflicts: (month: string, version: number | null) =>
+    request<ConflictReport>(withVersion(`/api/rosters/${monthPath(month)}/conflicts`, version)),
+
+  generate: (month: string, seed?: number) =>
+    request<GenerateResult>(`/api/rosters/${monthPath(month)}/generate`, {
+      method: 'POST',
+      body: JSON.stringify(seed == null ? {} : { seed }),
+    }),
+
+  editCell: (month: string, version: number | null, body: CellEditRequest) =>
+    request<CellEditResult>(
+      withVersion(`/api/rosters/${monthPath(month)}/cells`, version),
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+
+  publish: (month: string, version: number | null, acknowledgeGaps = false) => {
+    const params = new URLSearchParams()
+    if (version != null) {
+      params.set('version', String(version))
+    }
+    if (acknowledgeGaps) {
+      params.set('acknowledgeGaps', 'true')
+    }
+    const query = params.toString()
+    return request<RosterSummary>(
+      `/api/rosters/${monthPath(month)}/publish${query ? `?${query}` : ''}`,
+      { method: 'POST' },
+    )
+  },
+
+  exportUrl: (month: string, version: number | null) =>
+    withVersion(`/api/rosters/${monthPath(month)}/export.csv`, version),
+
+  masterData: () => request<MasterData>('/api/master-data'),
+
+  leave: (month: string) => request<LeaveRow[]>(`/api/leave?month=${monthPath(month)}`),
+
+  leaveImpact: (month: string) =>
+    request<LeaveImpact>(`/api/leave/impact?month=${monthPath(month)}`),
+
+  decideLeave: (id: number, status: 'APPROVED' | 'REJECTED', note?: string) =>
+    request<LeaveDecisionResult>(`/api/leave/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, note: note?.trim() ? note.trim() : null }),
+    }),
+}
+
+export type { ConflictReport }
