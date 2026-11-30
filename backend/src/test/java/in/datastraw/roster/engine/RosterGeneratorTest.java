@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -15,6 +17,7 @@ class RosterGeneratorTest {
 
     private static final int MASK_ALL = 127;
     private static final int MASK_MON_SAT = 63;
+    private static final int MASK_MON_FRI = 31;
 
     @Test
     void sameSeedProducesTheSameRoster() {
@@ -38,22 +41,24 @@ class RosterGeneratorTest {
         assertThat(plan.cells())
                 .filteredOn(c -> c.employeeId() == 1)
                 .filteredOn(c -> !c.day().isBefore(from) && !c.day().isAfter(to))
-                .allMatch(RosterPlan.Cell::off);
+                .allMatch(c -> c.off());
+        assertThat(plan.cells())
+                .filteredOn(c -> c.employeeId() == 1)
+                .filteredOn(c -> !c.day().isBefore(from) && !c.day().isAfter(to))
+                .allMatch(c -> c.status() == DayStatus.LEAVE);
 
         assertThat(plan.offDays(1))
-                .as("three leave days plus five weekly offs")
-                .isEqualTo(8);
+                .as("three leave days plus four forced weekly offs")
+                .isEqualTo(7);
     }
 
     @Test
-    void weeklyOffsAreExactlyTheForcedNumberAndOnThePreferredDay() {
+    void weeklyOffsAreExactlyTheForcedNumberAndTheRestRuleHolds() {
         RosterPlan plan = new RosterGenerator().generate(aurelia(List.of()));
 
-        assertThat(plan.offDays(1)).isEqualTo(5);
-        assertThat(plan.cells())
-                .filteredOn(c -> c.employeeId() == 1 && c.off())
-                .extracting(c -> c.day().getDayOfWeek())
-                .containsOnly(DayOfWeek.SUNDAY);
+        assertThat(plan.daysWith(DayStatus.WEEKLY_OFF))
+                .as("31 schedulable days need floor(31/7) = 4 offs, not ceil = 5")
+                .isEqualTo(4);
         assertThat(plan.score().consecutive()).isZero();
         assertThat(plan.score().restGap()).isZero();
     }
@@ -62,24 +67,46 @@ class RosterGeneratorTest {
     void aSingleProcessLeavesExactlyThePredictedGap() {
         RosterPlan plan = new RosterGenerator().generate(twoPeopleOnOneProcess());
 
-        assertThat(plan.score().uncovered()).isEqualTo(10);
-        assertThat(plan.feasibility().gapLowerBound()).isEqualTo(10);
+        assertThat(plan.score().uncovered())
+                .as("62 required slots minus two people working 27 days each")
+                .isEqualTo(8);
+        assertThat(plan.feasibility().gapLowerBound()).isEqualTo(8);
         assertThat(plan.score().uncovered())
                 .as("with one process there is no sharing, so greedy reaches the bound")
                 .isEqualTo(plan.feasibility().gapLowerBound());
     }
 
     @Test
-    void aSharedEmployeeCoversOnlyOneProcessPerDay() {
-        RosterPlan plan = new RosterGenerator().generate(aurelia(List.of()));
+    void aSharedEmployeeCoversEveryProcessOfTheBrand() {
+        EngineInput input = aurelia(List.of());
+        DemandGrid grid = new DemandGrid(input);
+        RosterPlan plan = new RosterGenerator().generate(input);
 
         assertThat(plan.score().uncovered())
-                .as("86 required slots minus the 26 days one person can work")
-                .isEqualTo(60);
-        assertThat(plan.feasibility().gapLowerBound()).isEqualTo(9);
-        assertThat(plan.score().uncovered())
-                .as("the per-process bound is a floor, never an over-estimate")
-                .isGreaterThanOrEqualTo(plan.feasibility().gapLowerBound());
+                .as("one brand-day credits CS, ACC and NDR at once; the old model reported 60")
+                .isLessThan(20);
+
+        LocalDate sample = plan.cells().stream()
+                .filter(c -> c.employeeId() == 1 && c.status() == DayStatus.WORKING)
+                .map(RosterPlan.Cell::day)
+                .filter(d -> grid.required(1, d) > 0
+                        && grid.required(2, d) > 0
+                        && grid.required(3, d) > 0)
+                .findFirst()
+                .orElseThrow();
+
+        Map<Long, Integer> covered = new HashMap<>();
+        for (RosterPlan.Cell cell : plan.cells()) {
+            if (cell.status() == DayStatus.WORKING && cell.day().equals(sample)) {
+                Long brand = grid.brandOf(cell.brandProcessId());
+                for (long bp : grid.openAssignedProcesses(cell.employeeId(), brand, cell.day())) {
+                    covered.merge(bp, 1, Integer::sum);
+                }
+            }
+        }
+        assertThat(covered.getOrDefault(1L, 0)).isGreaterThanOrEqualTo(grid.required(1, sample));
+        assertThat(covered.getOrDefault(2L, 0)).isGreaterThanOrEqualTo(grid.required(2, sample));
+        assertThat(covered.getOrDefault(3L, 0)).isGreaterThanOrEqualTo(grid.required(3, sample));
     }
 
     @Test
@@ -106,8 +133,29 @@ class RosterGeneratorTest {
                 .allMatch(c -> c.status() == DayStatus.LEAVE);
         assertThat(plan.daysWith(DayStatus.LEAVE)).isEqualTo(3);
         assertThat(plan.daysWith(DayStatus.WORKING))
-                .as("one employee, 31 days, five weekly offs and three leave days")
-                .isEqualTo(23);
+                .as("31 days, four weekly offs and three leave days")
+                .isEqualTo(24);
+    }
+
+    @Test
+    void aHolidayThatClosesEveryProcessIsAPublicHolidayNotAnOff() {
+        EngineInput input = new EngineInput(
+                MARCH_2026,
+                List.of(new EngineInput.BrandProcessDef(30, 40, 1, MASK_MON_FRI, false, 1, 10)),
+                List.of(employee(1, Set.of(DayOfWeek.SATURDAY))),
+                List.of(assignment(1, 30)),
+                List.of(),
+                List.of(new EngineInput.HolidayDef(LocalDate.of(2026, 3, 4), null)),
+                List.of(), List.of(),
+                EngineInput.ScoringWeights.defaults(), 99L);
+
+        RosterPlan plan = new RosterGenerator().generate(input);
+
+        assertThat(plan.cells())
+                .filteredOn(c -> c.day().equals(LocalDate.of(2026, 3, 4)))
+                .singleElement()
+                .satisfies(c -> assertThat(c.status()).isEqualTo(DayStatus.PUBLIC_HOLIDAY));
+        assertThat(plan.daysWith(DayStatus.PUBLIC_HOLIDAY)).isGreaterThanOrEqualTo(1);
     }
 
     // ---------- fixtures ----------

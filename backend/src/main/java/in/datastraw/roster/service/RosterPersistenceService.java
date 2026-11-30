@@ -71,6 +71,7 @@ public class RosterPersistenceService {
         }
 
         List<Object[]> dayRows = new ArrayList<>(plan.cells().size());
+        DemandGrid grid = new DemandGrid(input);
         Map<Long, Map<LocalDate, Integer>> covered = new HashMap<>();
         for (RosterPlan.Cell cell : plan.cells()) {
             Long brandId = null;
@@ -83,8 +84,10 @@ public class RosterPersistenceService {
                                     + " which is not in the engine input");
                 }
                 brandProcessId = cell.brandProcessId();
-                covered.computeIfAbsent(cell.brandProcessId(), k -> new HashMap<>())
-                        .merge(cell.day(), 1, Integer::sum);
+                for (long bp : grid.openAssignedProcesses(cell.employeeId(), brandId, cell.day())) {
+                    covered.computeIfAbsent(bp, k -> new HashMap<>())
+                            .merge(cell.day(), 1, Integer::sum);
+                }
             }
             dayRows.add(new Object[] {
                     rosterId,
@@ -97,7 +100,6 @@ public class RosterPersistenceService {
         }
         jdbc.batchUpdate(DAY_SQL, dayRows);
 
-        DemandGrid grid = new DemandGrid(input);
         List<Object[]> coverageRows = new ArrayList<>();
         for (EngineInput.BrandProcessDef bp : input.brandProcesses()) {
             Map<LocalDate, Integer> perDay = covered.getOrDefault(bp.id(), Map.of());

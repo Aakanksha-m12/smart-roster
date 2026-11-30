@@ -192,7 +192,7 @@ class RosterPipelineIT {
     }
 
     @Test
-    void manishOverAllocationSurfacesAsStructuralWarnings() {
+    void overAllocationIsAWarningButNotACapacityInput() {
         EngineInput input = assembler.assemble(MARCH_2026, SEED);
 
         int allocation = input.assignments().stream()
@@ -205,11 +205,8 @@ class RosterPipelineIT {
 
         RosterPlan plan = new RosterGenerator().generate(input);
         assertThat(plan.feasibility().warnings())
-                .as("a 20% share cannot cover a one-person weekday process")
-                .anyMatch(w -> w.contains("Brand-process 42"));
-        assertThat(plan.feasibility().warnings())
-                .as("a 100% share is still below 7/6 FTE for a 365-day process")
-                .anyMatch(w -> w.contains("Brand-process 39"));
+                .as("120% is surfaced as a data-quality warning, not used to shrink capacity")
+                .anyMatch(w -> w.contains("allocated 120%"));
     }
 
     @Test

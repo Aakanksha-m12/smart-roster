@@ -35,15 +35,16 @@ class RosterValidatorTest {
                 .mapToInt(Conflict::count)
                 .sum();
         assertThat(missing)
-                .as("86 required slots minus the 26 days one person can work")
-                .isEqualTo(60);
+                .as("brand-day crediting covers all three processes at once")
+                .isEqualTo(plan.score().uncovered())
+                .isLessThan(20);
         assertThat(conflicts)
                 .filteredOn(c -> c.type() == ConflictType.UNCOVERED_SLOT)
                 .allMatch(Conflict::isBlocker);
     }
 
     @Test
-    void partialCoverageIsUnderMinNotUncovered() {
+    void partialCoverageIsUnderMinAndStillABlocker() {
         EngineInput input = twoPeopleOnOneProcess();
         RosterPlan plan = new RosterGenerator().generate(input);
 
@@ -51,13 +52,14 @@ class RosterValidatorTest {
 
         assertThat(conflicts)
                 .filteredOn(c -> c.type() == ConflictType.UNDER_MIN_HEADCOUNT)
-                .isNotEmpty();
+                .isNotEmpty()
+                .allMatch(Conflict::isBlocker);
         assertThat(conflicts.stream()
                 .filter(c -> c.type() == ConflictType.UNCOVERED_SLOT
                         || c.type() == ConflictType.UNDER_MIN_HEADCOUNT)
                 .mapToInt(Conflict::count)
                 .sum())
-                .isEqualTo(10);
+                .isEqualTo(8);
     }
 
     @Test
@@ -76,6 +78,7 @@ class RosterValidatorTest {
                     assertThat(c.severity()).isEqualTo(Severity.BLOCKER);
                     assertThat(c.day()).isEqualTo(onLeave);
                     assertThat(c.employeeId()).isEqualTo(1L);
+                    assertThat(c.message()).contains("Employee 1");
                 });
     }
 
@@ -104,25 +107,53 @@ class RosterValidatorTest {
     }
 
     @Test
-    void aGapComesWithTheNameOfAnAvailableBackup() {
-        LocalDate gap = LocalDate.of(2026, 3, 10);
-        EngineInput input = backupOnWeeklyOff(gap);
-        RosterPlan plan = new RosterGenerator().generate(input);
+    void aFreeBackupIsRankedAheadOfOneWhoWouldNeedToSwapAnOff() {
+        LocalDate gap = LocalDate.of(2026, 3, 3);
+        EngineInput input = threeOwnersOfAProcessNeedingTwo();
+        List<RosterPlan.Cell> cells = List.of(
+                new RosterPlan.Cell(1, gap, 20L, DayStatus.WORKING),
+                new RosterPlan.Cell(2, gap, null, DayStatus.WEEKLY_OFF),
+                new RosterPlan.Cell(3, gap, null, DayStatus.NOT_SCHEDULED));
 
-        Conflict uncovered = validate(input, plan).stream()
-                .filter(c -> c.type() == ConflictType.UNCOVERED_SLOT && gap.equals(c.day()))
+        Conflict uncovered = validate(input, cells).stream()
+                .filter(c -> gap.equals(c.day()) && c.brandProcessId() != null && c.brandProcessId() == 20L)
+                .filter(c -> c.type() == ConflictType.UNCOVERED_SLOT
+                        || c.type() == ConflictType.UNDER_MIN_HEADCOUNT)
                 .findFirst()
                 .orElseThrow();
 
         assertThat(uncovered.suggestion())
-                .as("Employee 1 is on leave, so the only candidate left is Employee 2")
-                .isEqualTo("Cover with Employee 2");
+                .as("Employee 3 is free, Employee 2 would need a weekly-off swap")
+                .isEqualTo("Cover with Employee 3");
+    }
+
+    @Test
+    void aRestingBackupIsOfferedAsASwapNotAsFree() {
+        LocalDate gap = LocalDate.of(2026, 3, 3);
+        EngineInput input = twoOwnersOfAProcessNeedingTwo();
+        List<RosterPlan.Cell> cells = List.of(
+                new RosterPlan.Cell(1, gap, 20L, DayStatus.WORKING),
+                new RosterPlan.Cell(2, gap, null, DayStatus.WEEKLY_OFF));
+
+        Conflict uncovered = validate(input, cells).stream()
+                .filter(c -> gap.equals(c.day()) && c.brandProcessId() != null && c.brandProcessId() == 20L)
+                .filter(c -> c.type() == ConflictType.UNCOVERED_SLOT
+                        || c.type() == ConflictType.UNDER_MIN_HEADCOUNT)
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(uncovered.suggestion())
+                .isEqualTo("Cover with Employee 2 (on weekly off - needs a swap)");
     }
 
     // ---------- fixtures ----------
 
     private static List<Conflict> validate(EngineInput input, RosterPlan plan) {
         return new RosterValidator(input, new DemandGrid(input)).validate(plan);
+    }
+
+    private static List<Conflict> validate(EngineInput input, List<RosterPlan.Cell> cells) {
+        return new RosterValidator(input, new DemandGrid(input)).validate(cells);
     }
 
     private static RosterPlan replace(RosterPlan plan, long employeeId, LocalDate day, Long brandProcessId) {
@@ -179,21 +210,28 @@ class RosterValidatorTest {
                 EngineInput.ScoringWeights.defaults(), 7L);
     }
 
-    /**
-     * One process with two owners. Employee 1 is on leave on the gap day and Employee 2
-     * happens to be on their weekly off that same day, so the gap is real and the only
-     * person who could take it is the one on the weekly off.
-     */
-    private static EngineInput backupOnWeeklyOff(LocalDate leave) {
+    private static EngineInput threeOwnersOfAProcessNeedingTwo() {
         return new EngineInput(
                 MARCH_2026,
-                List.of(new EngineInput.BrandProcessDef(20, 50, 1, MASK_ALL, true, 1, 10)),
+                List.of(new EngineInput.BrandProcessDef(20, 50, 1, MASK_ALL, true, 2, 10)),
                 List.of(
                         employee(1, "Employee 1", Set.of(DayOfWeek.SUNDAY)),
-                        employee(2, "Employee 2", Set.of(DayOfWeek.TUESDAY))),
+                        employee(2, "Employee 2", Set.of(DayOfWeek.MONDAY)),
+                        employee(3, "Employee 3", Set.of(DayOfWeek.TUESDAY))),
+                List.of(assignment(1, 20), assignment(2, 20), assignment(3, 20)),
+                List.of(), List.of(), List.of(), List.of(),
+                EngineInput.ScoringWeights.defaults(), 11L);
+    }
+
+    private static EngineInput twoOwnersOfAProcessNeedingTwo() {
+        return new EngineInput(
+                MARCH_2026,
+                List.of(new EngineInput.BrandProcessDef(20, 50, 1, MASK_ALL, true, 2, 10)),
+                List.of(
+                        employee(1, "Employee 1", Set.of(DayOfWeek.SUNDAY)),
+                        employee(2, "Employee 2", Set.of(DayOfWeek.MONDAY))),
                 List.of(assignment(1, 20), assignment(2, 20)),
-                List.of(new EngineInput.LeaveDef(1, leave, leave)),
-                List.of(), List.of(), List.of(),
+                List.of(), List.of(), List.of(), List.of(),
                 EngineInput.ScoringWeights.defaults(), 11L);
     }
 

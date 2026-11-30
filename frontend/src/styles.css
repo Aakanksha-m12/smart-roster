@@ -774,23 +774,33 @@ button {
 }
 
 .tone-working {
-  background: #e8f0ff;
-  color: #1e40af;
+  background: #e3f1f6;
+  color: #0f5c7a;
 }
 
 .tone-off {
-  background: #f4f6f8;
-  color: #94a3b8;
+  background: #eef0f3;
+  color: #5b6775;
+}
+
+.tone-holiday {
+  background: #ede7f6;
+  color: #5e35b1;
 }
 
 .tone-leave {
-  background: #fef3c7;
-  color: #92400e;
+  background: #fff1d6;
+  color: #8a5a00;
+}
+
+.tone-comp {
+  background: #ddf3ee;
+  color: #0b6b58;
 }
 
 .tone-unavailable {
-  background: #fee2e2;
-  color: #991b1b;
+  background: #eef0f3;
+  color: #3e4c59;
 }
 
 .tone-empty {
@@ -798,14 +808,19 @@ button {
   color: #cbd5e1;
 }
 
+.tone-idle {
+  background: #fafbfc;
+  color: #8a96a3;
+}
+
 .tone-gap {
-  background: #fecaca;
-  color: #7f1d1d;
+  background: #fde3e1;
+  color: #b42318;
 }
 
 .tone-ok {
-  background: #ecfdf5;
-  color: #047857;
+  background: #dff3e4;
+  color: #1b7a3d;
 }
 
 .tone-closed {

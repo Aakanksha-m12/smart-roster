@@ -10,7 +10,7 @@ public enum ConflictType {
     UNCOVERED_SLOT(Severity.BLOCKER),
 
     /** Somebody is on the process, but below its minimum headcount. */
-    UNDER_MIN_HEADCOUNT(Severity.HIGH),
+    UNDER_MIN_HEADCOUNT(Severity.BLOCKER),
 
     /** Somebody is rostered on a day of approved leave or an availability block. */
     LEAVE_CLASH(Severity.BLOCKER),

@@ -56,10 +56,18 @@ function employeeCell(
     }
     case 'LEAVE':
       return { text: 'LV', tone: 'leave', title: 'Approved leave', clickable }
+    case 'PUBLIC_HOLIDAY':
+      return { text: 'PH', tone: 'holiday', title: 'Public holiday', clickable }
+    case 'COMP_OFF':
+      return { text: 'CO', tone: 'comp', title: 'Comp-off', clickable }
     case 'UNAVAILABLE':
       return { text: 'BLK', tone: 'unavailable', title: 'Unavailable', clickable }
-    default:
+    case 'NOT_SCHEDULED':
+      return { text: '·', tone: 'idle', title: 'Client calendar closed', clickable }
+    case 'WEEKLY_OFF':
       return { text: 'OFF', tone: 'off', title: 'Weekly off', clickable }
+    default:
+      return { text: '·', tone: 'empty', title: 'No data for this day', clickable }
   }
 }
 

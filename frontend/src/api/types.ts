@@ -2,7 +2,14 @@
  *  non-null serialisation, so they are marked optional here rather than nullable. */
 
 export type Role = 'ADMIN' | 'POD_LEAD' | 'EMPLOYEE'
-export type DayStatus = 'WORKING' | 'WEEKLY_OFF' | 'LEAVE' | 'UNAVAILABLE'
+export type DayStatus =
+  | 'WORKING'
+  | 'WEEKLY_OFF'
+  | 'PUBLIC_HOLIDAY'
+  | 'LEAVE'
+  | 'COMP_OFF'
+  | 'UNAVAILABLE'
+  | 'NOT_SCHEDULED'
 export type RosterStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'
 export type Severity = 'BLOCKER' | 'HIGH' | 'MEDIUM' | 'LOW'
 

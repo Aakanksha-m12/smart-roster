@@ -154,6 +154,9 @@ public class ConflictService {
             case "WORKING" -> DayStatus.WORKING;
             case "LEAVE" -> DayStatus.LEAVE;
             case "UNAVAILABLE" -> DayStatus.UNAVAILABLE;
+            case "PUBLIC_HOLIDAY" -> DayStatus.PUBLIC_HOLIDAY;
+            case "COMP_OFF" -> DayStatus.COMP_OFF;
+            case "NOT_SCHEDULED" -> DayStatus.NOT_SCHEDULED;
             default -> DayStatus.WEEKLY_OFF;
         };
     }

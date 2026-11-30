@@ -17,30 +17,27 @@ class FeasibilityCheckerTest {
     private static final int MASK_MON_SAT = 63;
 
     @Test
-    void soleOwnerOfAnAlwaysOpenProcessCannotCoverFiveSundays() {
+    void oneEmployeeCannotCoverAThreeHundredSixtyFiveDayBrandEveryDay() {
         FeasibilityChecker.Result r = check(aurelia(EngineInput.WeeklyOffRule.ROLLING_7, List.of()));
 
-        assertThat(gapOf(r, 1).gapLowerBound())
-                .as("Aurelia CS is open all 31 days but Rhea can only work 26")
-                .isEqualTo(5);
-        assertThat(gapOf(r, 2).gapLowerBound())
-                .as("ACC closes on Holi, so one gap is free")
-                .isEqualTo(4);
-        assertThat(gapOf(r, 3).gapLowerBound())
-                .as("NDR is closed on Sundays, so the Sunday off costs nothing")
-                .isZero();
-        assertThat(r.gapLowerBound()).isEqualTo(9);
+        FeasibilityChecker.BrandGap brand = gapOf(r, 1);
+        assertThat(brand.requiredSlots())
+                .as("the brand needs one person on all 31 days because CS is always open")
+                .isEqualTo(31);
+        assertThat(brand.capacitySlots())
+                .as("one employee can work 31 - 4 forced offs = 27 days")
+                .isEqualTo(27);
+        assertThat(brand.gapLowerBound()).isEqualTo(4);
+        assertThat(r.gapLowerBound()).isEqualTo(4);
     }
 
     @Test
-    void fteRatioFlagsStructuralUnderstaffingBeforeGeneration() {
+    void structuralUnderstaffingIsMeasuredAtBrandLevel() {
         FeasibilityChecker.Result r = check(aurelia(EngineInput.WeeklyOffRule.ROLLING_7, List.of()));
 
-        FeasibilityChecker.BpGap cs = gapOf(r, 1);
-        assertThat(cs.fteRequired()).isEqualTo(1.167);
-        assertThat(cs.fteAssigned()).isEqualTo(1.0);
-        assertThat(cs.structurallyInfeasible()).isTrue();
-        assertThat(cs.assignedPeople()).isEqualTo(1);
+        FeasibilityChecker.BrandGap brand = gapOf(r, 1);
+        assertThat(brand.assignedPeople()).isEqualTo(1);
+        assertThat(brand.structurallyInfeasible()).isTrue();
     }
 
     @Test
@@ -57,11 +54,11 @@ class FeasibilityCheckerTest {
 
         FeasibilityChecker.Result r = check(input);
 
-        assertThat(gapOf(r, 10).requiredSlots()).isEqualTo(62);
-        assertThat(gapOf(r, 10).capacitySlots()).isEqualTo(52);
-        assertThat(gapOf(r, 10).gapLowerBound())
-                .as("each of the two employees must take five offs")
-                .isEqualTo(10);
+        assertThat(gapOf(r, 99).requiredSlots()).isEqualTo(62);
+        assertThat(gapOf(r, 99).capacitySlots()).isEqualTo(54);
+        assertThat(gapOf(r, 99).gapLowerBound())
+                .as("each of the two employees must take four offs")
+                .isEqualTo(8);
     }
 
     @Test
@@ -75,8 +72,8 @@ class FeasibilityCheckerTest {
         FeasibilityChecker.Result r = check(withLeave);
 
         assertThat(gapOf(r, 1).gapLowerBound())
-                .as("three days of approved leave on top of five forced offs")
-                .isEqualTo(8);
+                .as("three days of approved leave on top of four forced offs")
+                .isEqualTo(7);
     }
 
     @Test
@@ -85,13 +82,24 @@ class FeasibilityCheckerTest {
         FeasibilityChecker.Result isoWeeks = check(aurelia(EngineInput.WeeklyOffRule.ONE_PER_ISO_WEEK, List.of()));
 
         // March 2026 starts on a Sunday and ends on a Tuesday, so it touches ISO weeks
-        // 9 through 14 - six weeks - and the rule forces six offs instead of five.
-        // Over-counting offs can only under-estimate capacity, so the resulting gap is
-        // still a valid lower bound: the bound degrades safely, it does not break.
-        assertThat(isoWeeks.gapLowerBound())
-                .as("six forced offs leave 25 working days, so CS 6 + ACC 5")
-                .isEqualTo(11);
+        // 9 through 14 - six weeks - and the rule forces six offs instead of four.
+        assertThat(isoWeeks.gapLowerBound()).isEqualTo(6);
         assertThat(isoWeeks.gapLowerBound()).isGreaterThan(rolling.gapLowerBound());
+    }
+
+    @Test
+    void aBrandWithNoAssigneeIsWarnedAboutByName() {
+        EngineInput input = new EngineInput(
+                MARCH_2026,
+                List.of(new EngineInput.BrandProcessDef(10, 77, 1, MASK_ALL, true, 1, 10)),
+                List.of(employee(1, EngineInput.WeeklyOffRule.ROLLING_7, 1, Set.of(DayOfWeek.SUNDAY))),
+                List.of(),
+                List.of(), List.of(), List.of(), List.of(),
+                EngineInput.ScoringWeights.defaults(), 1L);
+
+        FeasibilityChecker.Result r = check(input);
+
+        assertThat(r.warnings()).anyMatch(w -> w.contains("Brand 77") && w.contains("no assignee"));
     }
 
     // ---------- fixtures ----------
@@ -100,9 +108,9 @@ class FeasibilityCheckerTest {
         return new FeasibilityChecker(input, new DemandGrid(input)).check();
     }
 
-    private static FeasibilityChecker.BpGap gapOf(FeasibilityChecker.Result r, long brandProcessId) {
-        return r.perBrandProcess().stream()
-                .filter(g -> g.brandProcessId() == brandProcessId)
+    private static FeasibilityChecker.BrandGap gapOf(FeasibilityChecker.Result r, long brandId) {
+        return r.perBrand().stream()
+                .filter(g -> g.brandId() == brandId)
                 .findFirst()
                 .orElseThrow();
     }

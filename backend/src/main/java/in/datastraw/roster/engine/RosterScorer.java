@@ -10,6 +10,10 @@ import java.util.Map;
  * "why this roster?" can be answered by showing the seven components instead of a
  * single opaque number.
  *
+ * Coverage is counted per process but credited per brand-day: a working brand covers
+ * every open process of that brand the employee is assigned to, so one person on a
+ * three-process brand removes three deficits, not one.
+ *
  * Hard constraints (leave, blocks, one brand per employee per day) are enforced by
  * construction in RosterState, so they are not weighted here: an illegal roster can
  * never be built, rather than merely being expensive.
@@ -52,14 +56,17 @@ public final class RosterScorer {
         int[] prefMiss = new int[state.employeeCount()];
 
         for (int e = 0; e < state.employeeCount(); e++) {
+            long employeeId = state.employeeId(e);
             int run = 0;
             for (int d = 0; d < state.dayCount(); d++) {
-                long brand = state.brandProcessAt(e, d);
+                long brandId = state.brandAt(e, d);
                 LocalDate day = state.day(d);
-                if (brand != 0) {
-                    Integer idx = bpIndex.get(brand);
-                    if (idx != null) {
-                        covered[idx][d]++;
+                if (brandId != 0) {
+                    for (long bp : grid.openAssignedProcesses(employeeId, brandId, day)) {
+                        Integer idx = bpIndex.get(bp);
+                        if (idx != null) {
+                            covered[idx][d]++;
+                        }
                     }
                     if (RosterState.isWeekend(day)) {
                         weekend[e]++;
@@ -71,7 +78,7 @@ public final class RosterScorer {
                         extraRun[e] += run - 6;
                     }
                     run = 0;
-                    if (state.isWeeklyOff(e, d)) {
+                    if (state.isWeeklyOff(e, d) && !state.isBlocked(e, d)) {
                         offs[e]++;
                         if (!state.employee(e).preferredOffDays().contains(day.getDayOfWeek())) {
                             prefMiss[e]++;

@@ -10,94 +10,100 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Runs before generation and answers one question: how many slots cannot be covered,
- * no matter how clever the scheduler is?
+ * Runs before generation and answers one question: how many brand-days cannot be
+ * covered, no matter how clever the scheduler is?
  *
- * capacity(bp) = sum over assigned employees of min(openDays(bp), workDays(employee))
- * gap(bp)      = max(0, requiredSlots(bp) - capacity(bp))
+ * required(brand) = sum over days of max(min_headcount) across the brand's processes
+ * capacity(brand) = sum over assigned employees of workDays(employee)
+ * gap(brand)      = max(0, required(brand) - capacity(brand))
  *
- * workDays(employee) = daysInMonth - leaveDays - blockedDays - forcedOffs
+ * Capacity is deliberately counted once per brand and once per employee: an employee
+ * shared by two brands is counted in both, and a multi-process employee is not counted
+ * once per process. Both choices over-estimate capacity, so the resulting gap is a valid
+ * LOWER bound on uncovered slots - it can under-report a gap but never invent one.
  *
- * Because every employee can cover at most min(openDays, workDays) days of a
- * brand-process, the sum is an upper bound on capacity, so the gap is a valid
- * lower bound on uncovered slots. Unlike a global "sum of demand minus sum of
- * capacity", it cannot report zero while a specific process is starved.
+ * allocation_pct is not a capacity input any more. A 20% share is a planning label, not
+ * a physical limit, and treating it as one is what made "structurally infeasible" fire
+ * on brands that were in fact staffed.
  */
 public final class FeasibilityChecker {
 
-    private static final int WORKING_DAYS_PER_WEEK = 6;
-
-    public record BpGap(
-            long brandProcessId,
+    public record BrandGap(
+            long brandId,
             int requiredSlots,
             int capacitySlots,
             int gapLowerBound,
-            double fteRequired,
-            double fteAssigned,
             int assignedPeople,
             boolean structurallyInfeasible) {
     }
 
-    public record Result(int gapLowerBound, List<BpGap> perBrandProcess, List<String> warnings) {
+    public record Result(int gapLowerBound, List<BrandGap> perBrand, List<String> warnings) {
     }
 
     private final EngineInput input;
     private final DemandGrid grid;
-    private final Map<Long, List<EngineInput.AssignmentDef>> byBrandProcess = new HashMap<>();
+    private final Map<Long, List<EngineInput.AssignmentDef>> byBrand = new HashMap<>();
 
     public FeasibilityChecker(EngineInput input, DemandGrid grid) {
         this.input = input;
         this.grid = grid;
         for (EngineInput.AssignmentDef a : input.assignments()) {
-            byBrandProcess.computeIfAbsent(a.brandProcessId(), k -> new ArrayList<>()).add(a);
+            Long brand = grid.brandOf(a.brandProcessId());
+            if (brand != null) {
+                byBrand.computeIfAbsent(brand, k -> new ArrayList<>()).add(a);
+            }
         }
     }
 
     public Result check() {
-        List<LocalDate> days = grid.days();
-        LocalDate first = days.get(0);
-        LocalDate last = days.get(days.size() - 1);
-        List<BpGap> gaps = new ArrayList<>();
+        LocalDate first = grid.days().get(0);
+        LocalDate last = grid.days().get(grid.days().size() - 1);
+        List<BrandGap> gaps = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         int total = 0;
 
-        for (EngineInput.BrandProcessDef bp : input.brandProcesses()) {
-            int requiredSlots = grid.requiredTotal(bp.id());
-            int openDays = grid.openDays(bp.id());
-
+        for (long brandId : grid.brandIdsByPriority()) {
+            int requiredSlots = grid.requiredBrandTotal(brandId);
+            Set<Long> people = new HashSet<>();
             int capacity = 0;
-            int people = 0;
-            double fteAssigned = 0.0;
 
-            for (EngineInput.AssignmentDef a : byBrandProcess.getOrDefault(bp.id(), List.of())) {
+            for (EngineInput.AssignmentDef a : byBrand.getOrDefault(brandId, List.of())) {
                 if (!overlapsMonth(a, first, last)) {
                     continue;
                 }
                 EngineInput.EmployeeDef employee = employee(a.employeeId());
-                if (employee == null) {
+                if (employee == null || !people.add(employee.id())) {
                     continue;
                 }
-                people++;
-                fteAssigned += a.allocationPct() / 100.0;
-                capacity += Math.min(openDays, workDays(employee, days));
+                capacity += workDays(employee, grid.days());
             }
 
             int gap = Math.max(0, requiredSlots - capacity);
             total += gap;
+            boolean structural = requiredSlots > 0 && gap > 0;
 
-            double fteRequired = (double) bp.minHeadcount() * bp.operatingDaysPerWeek()
-                    / WORKING_DAYS_PER_WEEK;
-            boolean structural = fteAssigned + 1e-9 < fteRequired;
+            gaps.add(new BrandGap(brandId, requiredSlots, capacity, gap,
+                    people.size(), structural));
 
-            gaps.add(new BpGap(bp.id(), requiredSlots, capacity, gap,
-                    round(fteRequired), round(fteAssigned), people, structural));
-
-            if (people == 0 && requiredSlots > 0) {
-                warnings.add("Brand-process " + bp.id() + " has no assignee but requires "
-                        + requiredSlots + " person-days this month.");
+            if (people.isEmpty() && requiredSlots > 0) {
+                warnings.add("Brand " + brandId + " has no assignee but requires "
+                        + requiredSlots + " brand-days this month.");
             } else if (structural) {
-                warnings.add("Brand-process " + bp.id() + ": " + round(fteRequired)
-                        + " FTE required, " + round(fteAssigned) + " assigned - structurally infeasible.");
+                warnings.add("Brand " + brandId + ": " + requiredSlots
+                        + " brand-days required, " + capacity
+                        + " available - structurally infeasible.");
+            }
+        }
+
+        for (EngineInput.EmployeeDef employee : input.employees()) {
+            int allocation = input.assignments().stream()
+                    .filter(a -> a.employeeId() == employee.id())
+                    .filter(a -> overlapsMonth(a, first, last))
+                    .mapToInt(EngineInput.AssignmentDef::allocationPct)
+                    .sum();
+            if (allocation > 100) {
+                warnings.add(employee.name() + " is allocated " + allocation
+                        + "% across assignments; allocation is a planning label, not capacity.");
             }
         }
 
@@ -122,14 +128,19 @@ public final class FeasibilityChecker {
 
     /**
      * How many offs the rule forces inside this month.
-     * ROLLING_7 needs one off per seven days, rounded up, which matches the number of
-     * Sundays a Sunday-preference employee takes in a 31-day month.
+     *
+     * ROLLING_7 needs floor(schedulableDays/7): 31 working days need four offs, not
+     * five, because four offs can split the month into runs of at most six working days.
+     * A Mon-Sat employee has 26 schedulable days and therefore needs three offs, which
+     * can land on the Sundays the client calendar already closes. ONE_PER_ISO_WEEK counts
+     * every ISO week the month touches, which is the calendar-based variant.
      */
     public int forcedOffs(EngineInput.EmployeeDef employee, List<LocalDate> days) {
         if (employee.rule() == EngineInput.WeeklyOffRule.ONE_PER_ISO_WEEK) {
             return isoWeeks(days) * employee.offsPerWeek();
         }
-        return (int) Math.ceil(days.size() / 7.0) * employee.offsPerWeek();
+        int schedulable = grid.schedulableDays(employee.id());
+        return (schedulable / 7) * employee.offsPerWeek();
     }
 
     private static int isoWeeks(List<LocalDate> days) {
@@ -150,9 +161,5 @@ public final class FeasibilityChecker {
         boolean startsBeforeEnd = !a.effectiveFrom().isAfter(last);
         boolean endsAfterStart = a.effectiveTo() == null || !a.effectiveTo().isBefore(first);
         return startsBeforeEnd && endsAfterStart;
-    }
-
-    private static double round(double v) {
-        return Math.round(v * 1000.0) / 1000.0;
     }
 }
