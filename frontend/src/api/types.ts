@@ -240,6 +240,8 @@ export interface HolidayRow {
   id: number
   day: string
   name: string
+  festivalGroup?: string
+  holidayType: string
   brandId?: number
 }
 

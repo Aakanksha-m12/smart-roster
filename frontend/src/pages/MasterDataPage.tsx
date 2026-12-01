@@ -320,6 +320,8 @@ export function MasterDataPage() {
               <tr>
                 <th scope="col">Day</th>
                 <th scope="col">Holiday</th>
+                <th scope="col">Type</th>
+                <th scope="col">Festival group</th>
                 <th scope="col">Applies to</th>
               </tr>
             </thead>
@@ -328,6 +330,8 @@ export function MasterDataPage() {
                 <tr key={holiday.id}>
                   <td>{formatDay(holiday.day)}</td>
                   <td>{holiday.name}</td>
+                  <td>{holiday.holidayType}</td>
+                  <td>{holiday.festivalGroup ?? '—'}</td>
                   <td>{holiday.brandId ? lookups.brandById.get(holiday.brandId) ?? '—' : 'Company-wide'}</td>
                 </tr>
               ))}

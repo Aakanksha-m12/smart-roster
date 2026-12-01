@@ -99,7 +99,8 @@ public class MasterDataQueryService {
                 .sorted(Comparator.comparing(PublicHoliday::getDay)
                         .thenComparing(PublicHoliday::getId))
                 .map(holiday -> new HolidayRow(holiday.getId(), holiday.getDay(),
-                        holiday.getName(), holiday.getBrandId()))
+                        holiday.getName(), holiday.getFestivalGroup(),
+                        holiday.getHolidayType(), holiday.getBrandId()))
                 .toList();
 
         return new MasterData(pods, brands, processes, brandProcesses, employees, assignments,

@@ -19,7 +19,11 @@ import in.datastraw.roster.service.RosterPipelineService.PipelineResult;
 import in.datastraw.roster.service.RosterPersistenceService.PersistedRoster;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -74,7 +78,7 @@ class RosterPipelineIT {
 
         assertThat(input.employees()).hasSize(ROSTERED_EMPLOYEES);
         assertThat(input.brandProcesses()).hasSize(BRAND_PROCESSES);
-        assertThat(input.assignments()).hasSize(62);
+        assertThat(input.assignments()).hasSize(81);
         assertThat(input.employees())
                 .as("Farhan Qureshi has no assignment and Kabir Anand is on the bench")
                 .extracting(EngineInput.EmployeeDef::id)
@@ -192,21 +196,54 @@ class RosterPipelineIT {
     }
 
     @Test
-    void overAllocationIsAWarningButNotACapacityInput() {
+    void theSeedMatchesTheBriefOnBrandCoverageAndAllocations() {
         EngineInput input = assembler.assemble(MARCH_2026, SEED);
 
-        int allocation = input.assignments().stream()
-                .filter(a -> a.employeeId() == 24)
-                .mapToInt(EngineInput.AssignmentDef::allocationPct)
-                .sum();
-        assertThat(allocation)
-                .as("Manish Tiwari is seeded at 100% + 20%")
-                .isEqualTo(120);
+        Map<Long, Long> brandByProcess = new HashMap<>();
+        for (EngineInput.BrandProcessDef bp : input.brandProcesses()) {
+            brandByProcess.put(bp.id(), bp.brandId());
+        }
+
+        Map<Long, Set<Long>> peopleByBrand = new HashMap<>();
+        Map<Long, Set<Long>> brandsByEmployee = new HashMap<>();
+        Map<Long, Integer> allocationByEmployee = new HashMap<>();
+        for (EngineInput.AssignmentDef a : input.assignments()) {
+            Long brand = brandByProcess.get(a.brandProcessId());
+            peopleByBrand.computeIfAbsent(brand, k -> new HashSet<>()).add(a.employeeId());
+            brandsByEmployee.computeIfAbsent(a.employeeId(), k -> new HashSet<>()).add(brand);
+            allocationByEmployee.merge(a.employeeId(), a.allocationPct(), Integer::sum);
+        }
+
+        assertThat(peopleByBrand).hasSize(20);
+        assertThat(peopleByBrand.values().stream().filter(s -> s.size() == 1).count())
+                .as("16 of 20 brands (80%) are single-resource")
+                .isEqualTo(16);
+        assertThat(peopleByBrand.values().stream().filter(s -> s.size() > 1).count())
+                .as("the four flagship brands are multi-resource")
+                .isEqualTo(4);
+
+        assertThat(allocationByEmployee.values())
+                .as("every allocated employee holds exactly 100%")
+                .allMatch(pct -> pct == 100);
+
+        assertThat(brandsByEmployee.get(3L))
+                .as("employee 3 floats across Aurelia and Mintra")
+                .containsExactlyInAnyOrder(1L, 14L);
+        assertThat(brandsByEmployee.values())
+                .as("some people work more than one brand")
+                .anyMatch(brands -> brands.size() > 1);
+
+        assertThat(input.assignments().stream()
+                .filter(a -> a.brandProcessId() == 13)
+                .map(EngineInput.AssignmentDef::employeeId)
+                .distinct())
+                .as("Nordic NDR needs two people and now has three")
+                .hasSizeGreaterThanOrEqualTo(2);
 
         RosterPlan plan = new RosterGenerator().generate(input);
         assertThat(plan.feasibility().warnings())
-                .as("120% is surfaced as a data-quality warning, not used to shrink capacity")
-                .anyMatch(w -> w.contains("allocated 120%"));
+                .as("no employee is over-allocated any more")
+                .noneMatch(w -> w.contains("allocated"));
     }
 
     @Test

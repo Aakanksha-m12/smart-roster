@@ -63,6 +63,8 @@ public final class MasterDataDtos {
             Long id,
             LocalDate day,
             String name,
+            String festivalGroup,
+            String holidayType,
             Long brandId) {
     }
 

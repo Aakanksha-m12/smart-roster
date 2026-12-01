@@ -28,6 +28,17 @@ public class PublicHoliday {
     @Column(nullable = false, length = 80)
     private String name;
 
+    /**
+     * Groups the rows of one multi-day festival, e.g. DIWALI_2026. Null for a
+     * single-day holiday. Label only: scheduling still works day by day.
+     */
+    @Column(name = "festival_group", length = 40)
+    private String festivalGroup;
+
+    /** NATIONAL, FESTIVAL, REGIONAL or COMPANY. Label only. */
+    @Column(name = "holiday_type", nullable = false, length = 20)
+    private String holidayType;
+
     @Column(name = "brand_id")
     private Long brandId;
 
@@ -44,6 +55,14 @@ public class PublicHoliday {
 
     public String getName() {
         return name;
+    }
+
+    public String getFestivalGroup() {
+        return festivalGroup;
+    }
+
+    public String getHolidayType() {
+        return holidayType;
     }
 
     public Long getBrandId() {
