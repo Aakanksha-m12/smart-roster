@@ -48,6 +48,8 @@ interface RosterGridProps {
   /** Per-day coverage totals. Null means the caller may not see coverage. */
   coverage: CoverageDay[] | null
   coverageNote?: string
+  /** Public holidays keyed by ISO day, so the band can name the day it shades. */
+  holidays?: Record<string, string>
   rowHeader: string
   emptyMessage?: string
   onCellClick?: (row: GridRow, day: string) => void
@@ -82,6 +84,7 @@ export function RosterGrid({
   rows,
   coverage,
   coverageNote,
+  holidays,
   rowHeader,
   emptyMessage,
   onCellClick,
@@ -115,13 +118,32 @@ export function RosterGrid({
               <th
                 key={day}
                 scope="col"
-                className={`day-head${isWeekend(day) ? ' weekend' : ''}`}
+                className={`day-head${isWeekend(day) ? ' weekend' : ''}${
+                  holidays?.[day] ? ' holiday' : ''
+                }`}
+                title={holidays?.[day]}
               >
                 <span className="day-num">{dayNumber(day)}</span>
                 <span className="day-dow">{weekday(day)}</span>
               </th>
             ))}
           </tr>
+          {days.some((day) => holidays?.[day]) && (
+            <tr className="holiday-band">
+              <th className="sticky-col holiday-band-label" scope="row">
+                Holiday
+              </th>
+              {days.map((day) => (
+                <td
+                  key={day}
+                  className={`holiday-band-cell${holidays?.[day] ? ' has-holiday' : ''}`}
+                  title={holidays?.[day]}
+                >
+                  {holidays?.[day] ?? ''}
+                </td>
+              ))}
+            </tr>
+          )}
         </thead>
         <tbody>
           {groups.map((group) => {

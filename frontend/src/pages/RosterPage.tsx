@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ApiError, api, downloadCsv, errorMessage } from '../api/client'
+import { ApiError, api, downloadFile, errorMessage } from '../api/client'
 import type {
   CellEditResult,
   ConflictReport,
@@ -13,7 +13,7 @@ import { useAuth } from '../auth/AuthContext'
 import { EditCellDialog } from '../components/EditCellDialog'
 import { Banner, EmptyState } from '../components/Feedback'
 import { RosterGrid } from '../components/RosterGrid'
-import { formatDateTime, monthLabel } from '../lib/format'
+import { formatDateTime, formatDay, monthLabel } from '../lib/format'
 import { buildEmployeeRows, buildProcessRows, toCoverageDays } from '../roster/rows'
 import type { ViewMode } from '../roster/rows'
 
@@ -24,8 +24,11 @@ interface RosterPageProps {
   onSelectVersion: (version: number) => void
   onRefresh: () => void
   onNavigate: (tab: 'conflicts') => void
+  onOpenRules: () => void
   reloadToken: number
 }
+
+type Period = 'month' | 'week'
 
 interface Notice {
   kind: 'ok' | 'warn' | 'error' | 'info'
@@ -86,6 +89,7 @@ export function RosterPage({
   onSelectVersion,
   onRefresh,
   onNavigate,
+  onOpenRules,
   reloadToken,
 }: RosterPageProps) {
   const { me } = useAuth()
@@ -104,6 +108,13 @@ export function RosterPage({
   const [notice, setNotice] = useState<Notice | null>(null)
   const [blocked, setBlocked] = useState<ConflictReport | null>(null)
   const [busy, setBusy] = useState(false)
+  const [period, setPeriod] = useState<Period>('month')
+  const [weekStart, setWeekStart] = useState(0)
+
+  useEffect(() => {
+    setPeriod('month')
+    setWeekStart(0)
+  }, [month])
 
   useEffect(() => {
     let cancelled = false
@@ -197,10 +208,61 @@ export function RosterPage({
     })
   }, [view, coverage, mode, selectedEmployee, canEditEmployee])
 
-  const footer = useMemo(
-    () => (view ? toCoverageDays(view.days, coverage) : null),
-    [view, coverage],
+  /** Indexes of the days currently on screen: the whole month, or one week of it. */
+  const dayIndexes = useMemo(() => {
+    if (!view) {
+      return []
+    }
+    if (period === 'month') {
+      return view.days.map((_, index) => index)
+    }
+    const maxStart = Math.max(0, view.days.length - 7)
+    const start = Math.min(Math.max(0, weekStart), maxStart)
+    return Array.from({ length: Math.min(7, view.days.length - start) }, (_, offset) => start + offset)
+  }, [view, period, weekStart])
+
+  const visibleDays = useMemo(
+    () => (view ? dayIndexes.map((index) => view.days[index]) : []),
+    [view, dayIndexes],
   )
+
+  /** Rows carry a cell per day; slice them to the days the period control selected. */
+  const visibleBuilt = useMemo(() => {
+    if (!built || !view || dayIndexes.length === view.days.length) {
+      return built
+    }
+    return {
+      ...built,
+      rows: built.rows.map((row) => ({
+        ...row,
+        cells: dayIndexes.map((index) => row.cells[index]),
+      })),
+    }
+  }, [built, view, dayIndexes])
+
+  const footer = useMemo(() => {
+    if (!view) {
+      return null
+    }
+    const full = toCoverageDays(view.days, coverage)
+    return full ? dayIndexes.map((index) => full[index]) : null
+  }, [view, coverage, dayIndexes])
+
+  const holidayMap = useMemo(() => {
+    const map: Record<string, string> = {}
+    for (const holiday of masterData?.holidays ?? []) {
+      map[holiday.day] = map[holiday.day] ? `${map[holiday.day]} / ${holiday.name}` : holiday.name
+    }
+    return map
+  }, [masterData])
+
+  const visibleHolidays = useMemo(
+    () => visibleDays.filter((day) => holidayMap[day]).map((day) => ({ day, name: holidayMap[day] })),
+    [visibleDays, holidayMap],
+  )
+
+  const maxWeekStart = view ? Math.max(0, view.days.length - 7) : 0
+  const weekIndex = Math.max(0, dayIndexes[0] ?? 0)
 
   async function generate() {
     const confirmed = window.confirm(
@@ -258,14 +320,30 @@ export function RosterPage({
     }
   }
 
+  async function exportExcel() {
+    if (!view) {
+      return
+    }
+    try {
+      await downloadFile(
+        api.exportXlsxUrl(month, view.version),
+        `roster-${month}-v${view.version}.xlsx`,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      )
+    } catch (cause) {
+      setNotice({ kind: 'error', text: errorMessage(cause) })
+    }
+  }
+
   async function exportCsv() {
     if (!view) {
       return
     }
     try {
-      await downloadCsv(
-        api.exportUrl(month, view.version),
+      await downloadFile(
+        api.exportCsvUrl(month, view.version),
         `roster-${month}-v${view.version}.csv`,
+        'text/csv',
       )
     } catch (cause) {
       setNotice({ kind: 'error', text: errorMessage(cause) })
@@ -359,8 +437,14 @@ export function RosterPage({
               </select>
             </label>
           )}
-          <button type="button" className="btn ghost" onClick={exportCsv}>
-            Export CSV
+          <button type="button" className="btn ghost" onClick={() => void exportExcel()}>
+            Export Excel
+          </button>
+          <button type="button" className="btn ghost" onClick={() => void exportCsv()}>
+            CSV
+          </button>
+          <button type="button" className="btn ghost" onClick={onOpenRules}>
+            Rules
           </button>
           {canAdmin && (
             <button type="button" className="btn ghost" onClick={generate} disabled={busy}>
@@ -419,29 +503,60 @@ export function RosterPage({
         </Banner>
       )}
 
-      {view.coverage && (
-        <div className="stat-row">
-          <div className="stat">
-            <span>Required</span>
-            <strong>{view.coverage.required}</strong>
-          </div>
-          <div className="stat">
-            <span>Covered</span>
-            <strong>{view.coverage.covered}</strong>
-          </div>
-          <div className={`stat${view.coverage.deficit > 0 ? ' bad' : ' good'}`}>
-            <span>Deficit</span>
-            <strong>{view.coverage.deficit}</strong>
-          </div>
-          <div className="stat">
-            <span>Gap days</span>
-            <strong>{view.coverage.gapDays}</strong>
-          </div>
-          <div className="stat">
-            <span>Open slots</span>
-            <strong>{view.coverage.openSlots}</strong>
-          </div>
+      {visibleHolidays.length > 0 && (
+        <div className="holiday-strip">
+          <span>Public holidays this period:</span>
+          {visibleHolidays.map((holiday) => (
+            <span key={holiday.day} className="chip">
+              {formatDay(holiday.day)} · {holiday.name}
+            </span>
+          ))}
         </div>
+      )}
+
+      {view.coverage && (
+        <section className="coverage-panel" aria-label="Coverage summary">
+          <div className="coverage-panel-head">
+            <h2>Coverage</h2>
+            <span>
+              {view.coverage.covered} of {view.coverage.required} required slots covered
+            </span>
+          </div>
+          <div className="coverage-bar">
+            <span
+              className={view.coverage.deficit > 0 ? 'bad' : ''}
+              style={{
+                width: `${
+                  view.coverage.required > 0
+                    ? Math.min(100, Math.round((view.coverage.covered / view.coverage.required) * 100))
+                    : 100
+                }%`,
+              }}
+            />
+          </div>
+          <div className="coverage-stats">
+            <div className="coverage-stat">
+              <span>Required</span>
+              <strong>{view.coverage.required}</strong>
+            </div>
+            <div className="coverage-stat good">
+              <span>Covered</span>
+              <strong>{view.coverage.covered}</strong>
+            </div>
+            <div className={`coverage-stat${view.coverage.deficit > 0 ? ' bad' : ' good'}`}>
+              <span>Deficit</span>
+              <strong>{view.coverage.deficit}</strong>
+            </div>
+            <div className="coverage-stat">
+              <span>Gap days</span>
+              <strong>{view.coverage.gapDays}</strong>
+            </div>
+            <div className="coverage-stat">
+              <span>Open slots</span>
+              <strong>{view.coverage.openSlots}</strong>
+            </div>
+          </div>
+        </section>
       )}
 
       <div className="grid-toolbar">
@@ -461,6 +576,52 @@ export function RosterPage({
             ))}
           </div>
         )}
+
+        <div className="period-tools">
+          <div className="segmented" role="tablist" aria-label="Period">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={period === 'month'}
+              className={`segment${period === 'month' ? ' active' : ''}`}
+              onClick={() => setPeriod('month')}
+            >
+              Month
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={period === 'week'}
+              className={`segment${period === 'week' ? ' active' : ''}`}
+              onClick={() => setPeriod('week')}
+            >
+              Week
+            </button>
+          </div>
+          {period === 'week' && visibleDays.length > 0 && (
+            <div className="week-nav">
+              <button
+                type="button"
+                aria-label="Previous week"
+                disabled={weekIndex <= 0}
+                onClick={() => setWeekStart(Math.max(0, weekIndex - 7))}
+              >
+                ‹
+              </button>
+              <span>
+                {formatDay(visibleDays[0])} – {formatDay(visibleDays[visibleDays.length - 1])}
+              </span>
+              <button
+                type="button"
+                aria-label="Next week"
+                disabled={weekIndex >= maxWeekStart}
+                onClick={() => setWeekStart(Math.min(maxWeekStart, weekIndex + 7))}
+              >
+                ›
+              </button>
+            </div>
+          )}
+        </div>
 
         {mode === 'employee' && me?.role !== 'EMPLOYEE' && (
           <label className="inline-field">
@@ -488,13 +649,14 @@ export function RosterPage({
         </div>
       </div>
 
-      {built && (
+      {visibleBuilt && (
         <RosterGrid
-          days={view.days}
-          groups={built.groups}
-          rows={built.rows}
+          days={visibleDays}
+          groups={visibleBuilt.groups}
+          rows={visibleBuilt.rows}
           coverage={footer}
-          rowHeader={built.rowHeader}
+          holidays={holidayMap}
+          rowHeader={visibleBuilt.rowHeader}
           onCellClick={
             mode === 'brand' || mode === 'process'
               ? undefined

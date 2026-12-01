@@ -154,10 +154,14 @@ function monthPath(month: string): string {
 }
 
 /** Downloads through fetch so the session cookie and CSRF rules still apply. */
-export async function downloadCsv(path: string, fallbackName: string): Promise<void> {
+export async function downloadFile(
+  path: string,
+  fallbackName: string,
+  accept = '*/*',
+): Promise<void> {
   const response = await fetch(path, {
     credentials: 'include',
-    headers: { Accept: 'text/csv' },
+    headers: { Accept: accept },
   })
   if (!response.ok) {
     throw await toApiError(response)
@@ -235,8 +239,11 @@ export const api = {
     )
   },
 
-  exportUrl: (month: string, version: number | null) =>
+  exportCsvUrl: (month: string, version: number | null) =>
     withVersion(`/api/rosters/${monthPath(month)}/export.csv`, version),
+
+  exportXlsxUrl: (month: string, version: number | null) =>
+    withVersion(`/api/rosters/${monthPath(month)}/export.xlsx`, version),
 
   masterData: () => request<MasterData>('/api/master-data'),
 

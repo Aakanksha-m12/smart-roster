@@ -4,6 +4,7 @@ import in.datastraw.roster.service.ConflictService;
 import in.datastraw.roster.service.CsvExportService;
 import in.datastraw.roster.service.RosterCommandService;
 import in.datastraw.roster.service.RosterQueryService;
+import in.datastraw.roster.service.XlsxExportService;
 import in.datastraw.roster.web.dto.RosterDtos.CellEditRequest;
 import in.datastraw.roster.web.dto.RosterDtos.CellEditResult;
 import in.datastraw.roster.web.dto.RosterDtos.ConflictReport;
@@ -39,13 +40,16 @@ public class RosterController {
     private final RosterCommandService rosterCommand;
     private final ConflictService conflictService;
     private final CsvExportService csvExport;
+    private final XlsxExportService xlsxExport;
 
     public RosterController(RosterQueryService rosterQuery, RosterCommandService rosterCommand,
-            ConflictService conflictService, CsvExportService csvExport) {
+            ConflictService conflictService, CsvExportService csvExport,
+            XlsxExportService xlsxExport) {
         this.rosterQuery = rosterQuery;
         this.rosterCommand = rosterCommand;
         this.conflictService = conflictService;
         this.csvExport = csvExport;
+        this.xlsxExport = xlsxExport;
     }
 
     @GetMapping
@@ -84,6 +88,18 @@ public class RosterController {
         CsvExportService.Export export = csvExport.export(MonthParser.parse(month), version);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType("text/csv; charset=UTF-8"))
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.attachment().filename(export.filename()).build().toString())
+                .cacheControl(CacheControl.noStore())
+                .body(export.content());
+    }
+
+    @GetMapping("/{month}/export.xlsx")
+    public ResponseEntity<byte[]> exportXlsx(@PathVariable String month,
+            @RequestParam(required = false) Integer version) {
+        XlsxExportService.Export export = xlsxExport.export(MonthParser.parse(month), version);
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(export.contentType()))
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename(export.filename()).build().toString())
                 .cacheControl(CacheControl.noStore())
