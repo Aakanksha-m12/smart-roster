@@ -22,12 +22,17 @@ interface EditCellDialogProps {
   onStale: () => void
 }
 
+/**
+ * Only two statuses are set by hand. Leave comes from an approved leave request and
+ * unavailability from an availability block; allowing a manager to type them here would
+ * bypass that approval trail. The server enforces the same list.
+ */
 const STATUSES: Array<{ value: DayStatus; label: string }> = [
   { value: 'WORKING', label: 'Working' },
   { value: 'WEEKLY_OFF', label: 'Weekly off' },
-  { value: 'LEAVE', label: 'Leave' },
-  { value: 'UNAVAILABLE', label: 'Unavailable' },
 ]
+
+const MANUAL_STATUSES = new Set<DayStatus>(['WORKING', 'WEEKLY_OFF'])
 
 function activeAssignments(
   masterData: MasterData | null,
@@ -75,7 +80,9 @@ export function EditCellDialog({
     [masterData, view, employee.id, day],
   )
 
-  const [status, setStatus] = useState<DayStatus>(current?.status ?? 'WORKING')
+  const [status, setStatus] = useState<DayStatus>(
+    current && MANUAL_STATUSES.has(current.status) ? current.status : 'WEEKLY_OFF',
+  )
   const [brandProcessId, setBrandProcessId] = useState<number | null>(
     current?.brandProcessId ?? null,
   )
@@ -150,6 +157,14 @@ export function EditCellDialog({
             ))}
           </select>
         </label>
+
+        {current && !MANUAL_STATUSES.has(current.status) && (
+          <p className="form-hint">
+            This day is currently {current.status === 'LEAVE' ? 'approved leave' : 'unavailable'}.
+            Leave and availability are managed from their own workflows, so this dialog can
+            only mark the day as working or a weekly off.
+          </p>
+        )}
 
         {status === 'WORKING' && (
           <label className="field">

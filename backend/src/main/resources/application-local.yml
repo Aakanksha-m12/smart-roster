@@ -4,3 +4,8 @@ spring:
 logging:
   level:
     in.datastraw.roster: DEBUG
+app:
+  demo-users:
+    # Local development wants the four demo logins. Passwords still come from the
+    # environment; when they are absent the initializer logs a generated one.
+    enabled: ${DEMO_USERS_ENABLED:true}

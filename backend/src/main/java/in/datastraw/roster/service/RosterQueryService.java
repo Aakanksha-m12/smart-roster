@@ -66,16 +66,18 @@ public class RosterQueryService {
 
     @Transactional(readOnly = true)
     public List<RosterSummary> list() {
-        currentUsers.require();
+        CurrentUser user = currentUsers.require();
         return rosters.findAllByOrderByRosterMonthDescVersionDesc().stream()
+                .filter(roster -> !user.isEmployee() || "PUBLISHED".equals(roster.getStatus()))
                 .map(this::toSummary)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<RosterSummary> versions(YearMonth month) {
-        currentUsers.require();
+        CurrentUser user = currentUsers.require();
         return rosters.findByRosterMonthOrderByVersionDesc(month.toString()).stream()
+                .filter(roster -> !user.isEmployee() || "PUBLISHED".equals(roster.getStatus()))
                 .map(this::toSummary)
                 .toList();
     }
@@ -183,17 +185,35 @@ public class RosterQueryService {
                 summarise(visible), rows, byBrandProcess);
     }
 
+    /**
+     * Resolves the roster the caller asked for.
+     *
+     * An employee may only ever see a published roster. Without this filter a draft -
+     * which contains an unfinished plan, other people's cells and coverage data - would
+     * be readable by anyone with a login. When no version is named, an employee gets the
+     * latest published version even if a newer draft exists, so planning in private does
+     * not hide the last approved schedule.
+     */
     @Transactional(readOnly = true)
     public Roster resolve(YearMonth month, Integer version) {
+        CurrentUser user = currentUsers.require();
         if (version == null) {
             return rosters.findByRosterMonthOrderByVersionDesc(month.toString()).stream()
+                    .filter(candidate -> !user.isEmployee()
+                            || "PUBLISHED".equals(candidate.getStatus()))
                     .findFirst()
                     .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
-                            "No roster has been generated for " + month));
+                            user.isEmployee()
+                                    ? "No published roster for " + month
+                                    : "No roster has been generated for " + month));
         }
-        return rosters.findByRosterMonthAndVersion(month.toString(), version)
+        Roster roster = rosters.findByRosterMonthAndVersion(month.toString(), version)
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
                         "No version " + version + " for " + month));
+        if (user.isEmployee() && !"PUBLISHED".equals(roster.getStatus())) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "No published roster for " + month);
+        }
+        return roster;
     }
 
     public List<RosterCoverage> visibleCoverage(long rosterId, MasterDataLookup.Snapshot snapshot) {

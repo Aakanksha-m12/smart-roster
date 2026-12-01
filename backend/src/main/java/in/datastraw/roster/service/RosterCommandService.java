@@ -28,6 +28,8 @@ import in.datastraw.roster.web.dto.RosterDtos.CoverageSummary;
 import in.datastraw.roster.web.dto.RosterDtos.GenerateResult;
 import in.datastraw.roster.web.dto.RosterDtos.RosterSummary;
 import jakarta.persistence.EntityManager;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.LinkedHashSet;
@@ -36,8 +38,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,7 +57,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class RosterCommandService {
 
     private static final Set<String> EDITABLE_STATUSES = Set.of(
-            "WORKING", "WEEKLY_OFF", "LEAVE", "UNAVAILABLE");
+            "WORKING", "WEEKLY_OFF");
 
     /** Conflict types that describe a coverage shortfall rather than a broken rule. */
     private static final Set<String> COVERAGE_CONFLICT_TYPES = Set.of(
@@ -98,12 +103,22 @@ public class RosterCommandService {
         this.entityManager = entityManager;
     }
 
-    @Transactional
+    /**
+     * Generates and persists a new version.
+     *
+     * The method is intentionally not one big transaction. A generation is claimed with a
+     * row in roster_job whose generated {@code running_key} is unique per month, so a
+     * second click or a second instance cannot run the same month concurrently. The claim
+     * commits before the engine starts; the roster itself is persisted in its own
+     * transaction by {@link RosterPersistenceService}. On failure the job is marked FAILED
+     * so the attempt is visible, and a stale RUNNING row is reaped after half an hour.
+     */
     public GenerateResult generate(YearMonth month, Long requestedSeed) {
         CurrentUser user = currentUsers.require();
         long seed = requestedSeed != null
                 ? requestedSeed
                 : ThreadLocalRandom.current().nextLong();
+        long jobId = claimJob(month, user.id());
         try {
             PipelineResult result = pipeline.generateAndPersist(month, seed);
             PersistedRoster persisted = result.persisted();
@@ -117,6 +132,7 @@ public class RosterCommandService {
                     result.plan().score().total(),
                     result.plan().feasibility().gapLowerBound(),
                     persisted.uncoveredPersonDays());
+            finishJob(jobId, "DONE", "version " + persisted.version());
             audit.record("ROSTER_GENERATED", "roster", persisted.rosterId(), Map.of(
                     "month", month.toString(),
                     "version", persisted.version(),
@@ -127,9 +143,65 @@ public class RosterCommandService {
                     "uncovered", persisted.uncoveredPersonDays()));
             return response;
         } catch (DataIntegrityViolationException e) {
+            finishJob(jobId, "FAILED", "version conflict");
             throw new ApiException(HttpStatus.CONFLICT,
                     "Another generation for " + month + " finished first; reload and try again");
+        } catch (RuntimeException e) {
+            finishJob(jobId, "FAILED", e.getClass().getSimpleName());
+            throw e;
         }
+    }
+
+    /** Claims the per-month generation lock, reaping a job that died mid-run. */
+    private long claimJob(YearMonth month, long userId) {
+        jdbc.update("""
+                update roster_job
+                set status = 'FAILED', finished_at = now(),
+                    message = 'Abandoned: the process stopped before finishing'
+                where status = 'RUNNING'
+                  and roster_month = ?
+                  and started_at < (now() - interval 30 minute)
+                """, month.toString());
+        try {
+            KeyHolder keys = new GeneratedKeyHolder();
+            jdbc.update(connection -> {
+                PreparedStatement statement = connection.prepareStatement("""
+                        insert into roster_job (roster_month, status, started_by)
+                        values (?, 'RUNNING', ?)
+                        """, Statement.RETURN_GENERATED_KEYS);
+                statement.setString(1, month.toString());
+                statement.setLong(2, userId);
+                return statement;
+            }, keys);
+            Number key = keys.getKey();
+            if (key == null) {
+                throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR,
+                        "Could not start the roster job");
+            }
+            return key.longValue();
+        } catch (DuplicateKeyException e) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                    "A generation for " + month + " is already running; wait for it to finish");
+        }
+    }
+
+    private void finishJob(long jobId, String status, String message) {
+        try {
+            jdbc.update("""
+                    update roster_job
+                    set status = ?, finished_at = now(), message = ?
+                    where id = ? and status = 'RUNNING'
+                    """, status, truncate(message), jobId);
+        } catch (RuntimeException e) {
+            // The roster result is already committed; do not mask it with bookkeeping.
+        }
+    }
+
+    private static String truncate(String message) {
+        if (message == null) {
+            return null;
+        }
+        return message.length() <= 500 ? message : message.substring(0, 500);
     }
 
     @Transactional

@@ -1,6 +1,7 @@
 package in.datastraw.roster.web;
 
 import in.datastraw.roster.security.AppUser;
+import in.datastraw.roster.security.AppUserDetails;
 import in.datastraw.roster.security.AppUserRepository;
 import in.datastraw.roster.security.AuditService;
 import in.datastraw.roster.security.CurrentUser;
@@ -15,6 +16,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -45,12 +47,14 @@ public class AuthController {
     private final AppUserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final JdbcTemplate jdbc;
+    private final boolean trustForwardedHeaders;
 
     public AuthController(AuthenticationManager authenticationManager,
             SecurityContextRepository securityContextRepository,
             LoginAttemptService loginAttempts, AuditService audit,
             CurrentUserService currentUsers, AppUserRepository users,
-            PasswordEncoder passwordEncoder, JdbcTemplate jdbc) {
+            PasswordEncoder passwordEncoder, JdbcTemplate jdbc,
+            @Value("${app.security.trust-forwarded-headers:false}") boolean trustForwardedHeaders) {
         this.authenticationManager = authenticationManager;
         this.securityContextRepository = securityContextRepository;
         this.loginAttempts = loginAttempts;
@@ -59,6 +63,7 @@ public class AuthController {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.jdbc = jdbc;
+        this.trustForwardedHeaders = trustForwardedHeaders;
     }
 
     /**
@@ -76,7 +81,7 @@ public class AuthController {
                 user == null ? null : user.role(),
                 user == null ? null : user.podId(),
                 user == null ? null : user.employeeId(),
-                false,
+                user != null && mustChangePassword(),
                 csrfToken.getToken(),
                 csrfToken.getHeaderName());
     }
@@ -87,7 +92,7 @@ public class AuthController {
             CsrfToken csrfToken) {
         String email = request.email().trim();
         String ip = clientIp(httpRequest);
-        if (loginAttempts.isBlocked(email, ip)) {
+        if (loginAttempts.isBlocked(email, ip) || loginAttempts.isIpBlocked(ip)) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,
                     "Too many failed login attempts. Try again in a few minutes.");
         }
@@ -107,7 +112,7 @@ public class AuthController {
 
             CurrentUser user = currentUsers.require();
             return new MeResponse(true, user.id(), user.email(), user.displayName(), user.role(),
-                    user.podId(), user.employeeId(), false,
+                    user.podId(), user.employeeId(), mustChangePassword(),
                     csrfToken.getToken(), csrfToken.getHeaderName());
         } catch (AuthenticationException e) {
             loginAttempts.record(email, ip, false);
@@ -128,7 +133,8 @@ public class AuthController {
     }
 
     @PostMapping("/change-password")
-    public ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+    public ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request,
+            HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
         CurrentUser current = currentUsers.require();
         AppUser user = users.findById(current.id())
                 .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Account not found"));
@@ -146,13 +152,41 @@ public class AuthController {
                 where id = ?
                 """, passwordEncoder.encode(request.newPassword()), user.getId());
         audit.record("PASSWORD_CHANGED", "app_user", user.getId(), Map.of("email", user.getEmail()));
+
+        /*
+         * The session principal was built from the old row and still carries
+         * mustChangePassword=true. Replace it in the stored context, otherwise the filter
+         * would keep refusing every other call until the user logged in again.
+         */
+        AppUser refreshed = users.findById(user.getId()).orElseThrow();
+        AppUserDetails details = new AppUserDetails(refreshed);
+        Authentication updated = UsernamePasswordAuthenticationToken.authenticated(
+                details, null, details.getAuthorities());
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(updated);
+        SecurityContextHolder.setContext(context);
+        securityContextRepository.saveContext(context, httpRequest, httpResponse);
         return ResponseEntity.noContent().build();
     }
 
-    private static String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
+    private static boolean mustChangePassword() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null
+                && authentication.getPrincipal() instanceof AppUserDetails details
+                && details.isMustChangePassword();
+    }
+
+    /**
+     * The forwarded header is only trusted when explicitly enabled. Without a trusted
+     * proxy in front of the app it is attacker-controlled, and using it for the throttle
+     * key would let a client rotate the key on every request.
+     */
+    private String clientIp(HttpServletRequest request) {
+        if (trustForwardedHeaders) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                return forwarded.split(",")[0].trim();
+            }
         }
         return request.getRemoteAddr();
     }

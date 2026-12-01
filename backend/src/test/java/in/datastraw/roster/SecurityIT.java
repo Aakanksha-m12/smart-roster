@@ -26,6 +26,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.context.TestPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -42,6 +43,12 @@ import tools.jackson.databind.ObjectMapper;
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
 @AutoConfigureMockMvc
+@TestPropertySource(properties = {
+        "app.demo-users.enabled=true",
+        "app.demo-users.admin-password=Admin@12345",
+        "app.demo-users.lead-password=PodLead@12345",
+        "app.demo-users.employee-password=Employee@12345"
+})
 class SecurityIT {
 
     private static final String APRIL = "2026-04";
@@ -104,16 +111,36 @@ class SecurityIT {
 
     @Test
     void employeeSeesOnlyTheirOwnRowAndNoCoverageReport() throws Exception {
+        // Employees only see published rosters, so publish June before reading it.
+        YearMonth june = YearMonth.of(2026, 6);
+        pipeline.generateAndPersist(june, 20260601L);
+        Client admin = login(ADMIN, ADMIN_PASSWORD);
+        MvcResult publish = mockMvc.perform(withSession(
+                        post("/api/rosters/2026-06/publish")
+                                .param("version", "1")
+                                .param("acknowledgeGaps", "true"), admin))
+                .andReturn();
+        assertThat(publish.getResponse().getStatus()).isEqualTo(200);
+
         Client employee = login(EMPLOYEE, EMPLOYEE_PASSWORD);
-        JsonNode view = getJson(employee, "/api/rosters/" + APRIL);
+        JsonNode view = getJson(employee, "/api/rosters/2026-06");
 
         assertThat(view.get("employees").size()).isEqualTo(1);
         assertThat(view.get("employees").get(0).get("id").asLong()).isEqualTo(7L);
         assertThat(view.get("cells").size()).isEqualTo(30);
         assertThat(view.get("coverage")).isNull();
 
-        mockMvc.perform(withSession(get("/api/rosters/" + APRIL + "/coverage"), employee))
+        mockMvc.perform(withSession(get("/api/rosters/2026-06/coverage"), employee))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void employeeCannotReadADraftRoster() throws Exception {
+        pipeline.generateAndPersist(YearMonth.of(2026, 7), 20260701L);
+        Client employee = login(EMPLOYEE, EMPLOYEE_PASSWORD);
+
+        mockMvc.perform(withSession(get("/api/rosters/2026-07"), employee))
+                .andExpect(status().isNotFound());
     }
 
     @Test
