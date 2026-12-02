@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -146,7 +147,33 @@ class RosterValidatorTest {
                 .isEqualTo("Cover with Employee 2 (on weekly off - needs a swap)");
     }
 
+    @Test
+    void aRunCarriedFromThePreviousMonthIsCounted() {
+        EngineInput input = withCarry(aurelia(List.of()), Map.of(1L, 1));
+        LocalDate first = LocalDate.of(2026, 3, 1);
+        List<RosterPlan.Cell> cells = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            cells.add(new RosterPlan.Cell(1, first.plusDays(i), 1L, DayStatus.WORKING));
+        }
+        cells.add(new RosterPlan.Cell(1, first.plusDays(6), null, DayStatus.WEEKLY_OFF));
+
+        assertThat(validate(input, cells))
+                .filteredOn(c -> c.type() == ConflictType.CONSECUTIVE_DAYS)
+                .singleElement()
+                .satisfies(c -> {
+                    assertThat(c.message()).contains("7");
+                    assertThat(c.severity()).isEqualTo(Severity.BLOCKER);
+                });
+    }
+
     // ---------- fixtures ----------
+
+    private static EngineInput withCarry(EngineInput base, Map<Long, Integer> carry) {
+        return new EngineInput(
+                base.month(), base.brandProcesses(), base.employees(), base.assignments(),
+                base.leaves(), base.holidays(), base.overrides(), base.blocks(),
+                base.weights(), base.seed(), carry);
+    }
 
     private static List<Conflict> validate(EngineInput input, RosterPlan plan) {
         return new RosterValidator(input, new DemandGrid(input)).validate(plan);

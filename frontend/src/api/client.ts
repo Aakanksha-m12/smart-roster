@@ -1,16 +1,28 @@
 import type {
+  CalendarImpact,
   CellEditRequest,
   CellEditResult,
+  CompOffCredit,
+  CompOffCreditRequest,
+  CompOffRequest,
+  CompOffSummary,
   ConflictReport,
   CoverageReport,
   GenerateResult,
+  LeaveCreateRequest,
   LeaveDecisionResult,
   LeaveImpact,
+  LeavePreview,
   LeaveRow,
   MasterData,
   Me,
+  OffSwapPreview,
+  OffSwapRequest,
+  OffSwapResult,
+  RepairResult,
   RosterSummary,
   RosterView,
+  VersionDiff,
 } from './types'
 
 /**
@@ -224,7 +236,12 @@ export const api = {
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
 
-  publish: (month: string, version: number | null, acknowledgeGaps = false) => {
+  publish: (
+    month: string,
+    version: number | null,
+    acknowledgeGaps = false,
+    reason?: string,
+  ) => {
     const params = new URLSearchParams()
     if (version != null) {
       params.set('version', String(version))
@@ -232,10 +249,35 @@ export const api = {
     if (acknowledgeGaps) {
       params.set('acknowledgeGaps', 'true')
     }
+    if (reason?.trim()) {
+      params.set('reason', reason.trim())
+    }
     const query = params.toString()
     return request<RosterSummary>(
       `/api/rosters/${monthPath(month)}/publish${query ? `?${query}` : ''}`,
       { method: 'POST' },
+    )
+  },
+
+  repair: (month: string, fromVersion: number | null, reason?: string) => {
+    const query = fromVersion == null ? '' : `?fromVersion=${fromVersion}`
+    return request<RepairResult>(
+      `/api/rosters/${monthPath(month)}/repair${query}`,
+      { method: 'POST', body: JSON.stringify({ reason: reason ?? null }) },
+    )
+  },
+
+  diff: (month: string, fromVersion?: number | null, toVersion?: number | null) => {
+    const params = new URLSearchParams()
+    if (fromVersion != null) {
+      params.set('fromVersion', String(fromVersion))
+    }
+    if (toVersion != null) {
+      params.set('toVersion', String(toVersion))
+    }
+    const query = params.toString()
+    return request<VersionDiff>(
+      `/api/rosters/${monthPath(month)}/diff${query ? `?${query}` : ''}`,
     )
   },
 
@@ -247,15 +289,83 @@ export const api = {
 
   masterData: () => request<MasterData>('/api/master-data'),
 
+  createMasterData: (section: string, body: Record<string, unknown>) =>
+    request<MasterData>(`/api/master-data/${section}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateMasterData: (section: string, id: number, body: Record<string, unknown>) =>
+    request<MasterData>(`/api/master-data/${section}/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteMasterData: (section: string, id: number) =>
+    request<void>(`/api/master-data/${section}/${id}`, { method: 'DELETE' }),
+
+  deleteCoverageOverride: (brandProcessId: number, day: string) =>
+    request<void>(
+      `/api/master-data/coverage-overrides/${brandProcessId}/${encodeURIComponent(day)}`,
+      { method: 'DELETE' },
+    ),
+
+  calendarImpact: (calendarId: number) =>
+    request<CalendarImpact>(`/api/master-data/operating-calendars/${calendarId}/impact`),
+
+  upsertWeeklyOff: (employeeId: number, body: Record<string, unknown>) =>
+    request<MasterData>(`/api/master-data/weekly-off/${employeeId}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+
   leave: (month: string) => request<LeaveRow[]>(`/api/leave?month=${monthPath(month)}`),
 
   leaveImpact: (month: string) =>
     request<LeaveImpact>(`/api/leave/impact?month=${monthPath(month)}`),
 
+  previewLeave: (body: LeaveCreateRequest) =>
+    request<LeavePreview>('/api/leave/preview', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  createLeave: (body: LeaveCreateRequest) =>
+    request<LeaveRow>('/api/leave', { method: 'POST', body: JSON.stringify(body) }),
+
   decideLeave: (id: number, status: 'APPROVED' | 'REJECTED', note?: string) =>
     request<LeaveDecisionResult>(`/api/leave/${id}`, {
       method: 'PATCH',
       body: JSON.stringify({ status, note: note?.trim() ? note.trim() : null }),
+    }),
+
+  offSwapPreview: (month: string, version: number | null, body: OffSwapRequest) =>
+    request<OffSwapPreview>(
+      withVersion(`/api/rosters/${monthPath(month)}/off-swap/preview`, version),
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  offSwap: (month: string, version: number | null, body: OffSwapRequest) =>
+    request<OffSwapResult>(
+      withVersion(`/api/rosters/${monthPath(month)}/off-swap`, version),
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  takeCompOff: (month: string, version: number | null, body: CompOffRequest) =>
+    request<CellEditResult>(
+      withVersion(`/api/rosters/${monthPath(month)}/comp-off`, version),
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  compOffCredits: () => request<CompOffCredit[]>('/api/comp-off'),
+
+  compOffSummary: (employeeId: number) =>
+    request<CompOffSummary>(`/api/comp-off/${employeeId}`),
+
+  grantCompOffCredit: (body: CompOffCreditRequest) =>
+    request<CompOffCredit>('/api/comp-off/credits', {
+      method: 'POST',
+      body: JSON.stringify(body),
     }),
 }
 

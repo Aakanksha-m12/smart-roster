@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.Map;
 
 /**
  * A stable fingerprint of everything that can change a roster.
@@ -19,8 +20,30 @@ public final class ConfigHasher {
     }
 
     public static String hash(EngineInput input) {
+        return digest(input, true);
+    }
+
+    /**
+     * The same fingerprint without the seed. Generation derives its default seed from
+     * this, so the seed cannot depend on itself while still being stable for a month and
+     * configuration.
+     */
+    public static String fingerprint(EngineInput input) {
+        return digest(input, false);
+    }
+
+    /** A stable 64-bit seed for a fingerprint. Tests can still pass their own seed. */
+    public static long seedFor(String fingerprint) {
+        return Long.parseUnsignedLong(fingerprint.substring(0, 16), 16);
+    }
+
+    private static String digest(EngineInput input, boolean includeSeed) {
         StringBuilder canonical = new StringBuilder(4096);
-        canonical.append(input.month()).append('|').append(input.seed()).append('\n');
+        canonical.append(input.month());
+        if (includeSeed) {
+            canonical.append('|').append(input.seed());
+        }
+        canonical.append('\n');
 
         input.brandProcesses().forEach(bp -> canonical
                 .append("bp:").append(bp.id())
@@ -39,7 +62,7 @@ public final class ConfigHasher {
                 .append(':').append(e.rule())
                 .append(':').append(e.offsPerWeek())
                 .append(':').append(e.preferredOffDays())
-                .append(':').append(e.flexible())
+                .append(':').append(e.preference())
                 .append('\n'));
 
         input.assignments().forEach(a -> canonical
@@ -74,6 +97,31 @@ public final class ConfigHasher {
                 .append(':').append(b.to())
                 .append('\n'));
 
+        input.eligibility().forEach(e -> canonical
+                .append("elig:").append(e.employeeId())
+                .append(':').append(e.processId())
+                .append(':').append(e.level())
+                .append('\n'));
+
+        canonical.append("caps:").append(input.offCaps().companyShare())
+                .append(':').append(input.offCaps().podShare()).append('\n');
+
+        input.boundaryRestCredits().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> canonical
+                        .append("boundary:").append(entry.getKey())
+                        .append(':').append(entry.getValue())
+                        .append('\n'));
+
+        // The carried run changes the plan, so it must change the fingerprint. Sorted by
+        // employee id so the hash never depends on map iteration order.
+        input.trailingWorkingRun().entrySet().stream()
+                .sorted(Map.Entry.comparingByKey())
+                .forEach(entry -> canonical
+                        .append("carry:").append(entry.getKey())
+                        .append(':').append(entry.getValue())
+                        .append('\n'));
+
         EngineInput.ScoringWeights w = input.weights();
         canonical.append("w:").append(w.uncovered())
                 .append(':').append(w.underMin())
@@ -81,7 +129,8 @@ public final class ConfigHasher {
                 .append(':').append(w.restGap())
                 .append(':').append(w.preferenceMiss())
                 .append(':').append(w.weekendImbalance())
-                .append(':').append(w.offSpread());
+                .append(':').append(w.offSpread())
+                .append(':').append(w.offConcentration());
 
         return sha256(canonical.toString());
     }

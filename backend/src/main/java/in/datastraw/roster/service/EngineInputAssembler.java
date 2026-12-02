@@ -8,8 +8,12 @@ import in.datastraw.roster.domain.Employee;
 import in.datastraw.roster.domain.LeaveRequest;
 import in.datastraw.roster.domain.OperatingCalendar;
 import in.datastraw.roster.domain.PublicHoliday;
+import in.datastraw.roster.domain.Roster;
+import in.datastraw.roster.domain.RosterDay;
 import in.datastraw.roster.domain.WeeklyOffPolicy;
 import in.datastraw.roster.engine.EngineInput;
+import in.datastraw.roster.engine.OffCaps;
+import in.datastraw.roster.engine.RestRules;
 import in.datastraw.roster.repository.AssignmentRepository;
 import in.datastraw.roster.repository.AvailabilityBlockRepository;
 import in.datastraw.roster.repository.BrandProcessRepository;
@@ -18,6 +22,8 @@ import in.datastraw.roster.repository.EmployeeRepository;
 import in.datastraw.roster.repository.LeaveRequestRepository;
 import in.datastraw.roster.repository.OperatingCalendarRepository;
 import in.datastraw.roster.repository.PublicHolidayRepository;
+import in.datastraw.roster.repository.RosterDayRepository;
+import in.datastraw.roster.repository.RosterRepository;
 import in.datastraw.roster.repository.WeeklyOffPolicyRepository;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -30,6 +36,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -60,6 +68,11 @@ public class EngineInputAssembler {
     private final PublicHolidayRepository holidays;
     private final CoverageOverrideRepository overrides;
     private final AvailabilityBlockRepository blocks;
+    private final RosterRepository rosters;
+    private final RosterDayRepository rosterDays;
+    private final JdbcTemplate jdbc;
+    private final double companyOffShare;
+    private final double podOffShare;
 
     public EngineInputAssembler(EmployeeRepository employees,
             BrandProcessRepository brandProcesses,
@@ -69,7 +82,12 @@ public class EngineInputAssembler {
             LeaveRequestRepository leaves,
             PublicHolidayRepository holidays,
             CoverageOverrideRepository overrides,
-            AvailabilityBlockRepository blocks) {
+            AvailabilityBlockRepository blocks,
+            RosterRepository rosters,
+            RosterDayRepository rosterDays,
+            JdbcTemplate jdbc,
+            @Value("${roster.off-caps.company-share:0.30}") double companyOffShare,
+            @Value("${roster.off-caps.pod-share:0.35}") double podOffShare) {
         this.employees = employees;
         this.brandProcesses = brandProcesses;
         this.calendars = calendars;
@@ -79,6 +97,11 @@ public class EngineInputAssembler {
         this.holidays = holidays;
         this.overrides = overrides;
         this.blocks = blocks;
+        this.rosters = rosters;
+        this.rosterDays = rosterDays;
+        this.jdbc = jdbc;
+        this.companyOffShare = companyOffShare;
+        this.podOffShare = podOffShare;
     }
 
     @Transactional(readOnly = true)
@@ -98,10 +121,33 @@ public class EngineInputAssembler {
             assignedEmployeeIds.add(assignment.getEmployeeId());
         }
 
+        /*
+         * Relief is real capacity. Active and bench staff who are not assigned this
+         * month still join the input when they hold at least one eligibility link, so a
+         * trained Flex person can cover a gap without a master-data assignment.
+         */
+        List<EngineInput.EligibilityDef> eligibilityDefs = new ArrayList<>();
+        Set<Long> eligibleEmployeeIds = new HashSet<>();
+        jdbc.query("""
+                select employee_id, process_id, level
+                from employee_eligibility
+                order by employee_id, process_id
+                """, rs -> {
+                    long employeeId = rs.getLong("employee_id");
+                    eligibilityDefs.add(new EngineInput.EligibilityDef(
+                            employeeId, rs.getLong("process_id"), rs.getString("level")));
+                    eligibleEmployeeIds.add(employeeId);
+                });
+
         List<Employee> rostered = new ArrayList<>();
-        for (Employee employee : employees.findByStatusOrderByIdAsc("ACTIVE")) {
-            if (assignedEmployeeIds.contains(employee.getId())) {
-                rostered.add(employee);
+        Set<Long> included = new HashSet<>();
+        for (String status : List.of("ACTIVE", "BENCH")) {
+            for (Employee employee : employees.findByStatusOrderByIdAsc(status)) {
+                if ((assignedEmployeeIds.contains(employee.getId())
+                        || eligibleEmployeeIds.contains(employee.getId()))
+                        && included.add(employee.getId())) {
+                    rostered.add(employee);
+                }
             }
         }
 
@@ -140,7 +186,9 @@ public class EngineInputAssembler {
                             : EngineInput.WeeklyOffRule.valueOf(policy.getRule()),
                     policy == null ? 1 : policy.getOffsPerWeek(),
                     policy == null ? Set.of(DayOfWeek.SUNDAY) : parseDays(policy.getPreferredDays()),
-                    policy == null || Boolean.TRUE.equals(policy.getFlexible())));
+                    policy == null
+                            ? EngineInput.OffPreference.FLEXIBLE
+                            : EngineInput.OffPreference.valueOf(policy.getPolicy())));
         }
 
         List<EngineInput.AssignmentDef> assignmentDefs = new ArrayList<>();
@@ -178,8 +226,21 @@ public class EngineInputAssembler {
         List<EngineInput.BlockDef> blockDefs = new ArrayList<>();
         for (AvailabilityBlock block : blocks.findOverlapping(first, last)) {
             blockDefs.add(new EngineInput.BlockDef(
-                    block.getEmployeeId(), block.getFromDate(), block.getToDate()));
+                    block.getEmployeeId(), block.getFromDate(), block.getToDate(), "Availability block"));
         }
+        // An availed comp-off day is a day the person already took. Loading it as a
+        // block is what stops a regeneration from rostering them back to work.
+        jdbc.query("""
+                select employee_id, availed_on
+                from comp_off_ledger
+                where status = 'AVAILED' and availed_on between ? and ?
+                """, rs -> {
+                    blockDefs.add(new EngineInput.BlockDef(
+                            rs.getLong("employee_id"),
+                            rs.getObject("availed_on", LocalDate.class),
+                            rs.getObject("availed_on", LocalDate.class),
+                            "Comp-off already availed"));
+                }, first, last);
 
         return new EngineInput(
                 month,
@@ -191,7 +252,95 @@ public class EngineInputAssembler {
                 overrideDefs,
                 blockDefs,
                 EngineInput.ScoringWeights.defaults(),
-                seed);
+                seed,
+                trailingRuns(month),
+                new OffCaps(companyOffShare, podOffShare),
+                boundaryCredits(month),
+                eligibilityDefs);
+    }
+
+    /**
+     * The run of working days each employee carried in from the previous month.
+     *
+     * A published previous month is the plan people actually followed, so it wins over a
+     * newer draft; the latest draft is used only as a fallback. Only WORKING days
+     * continue a run - a weekly off, holiday, leave day or closed calendar breaks it -
+     * and the walk stops at the first such day or six days, whichever comes first.
+     */
+    private Map<Long, Integer> trailingRuns(YearMonth month) {
+        Roster latest = previousRoster(month);
+        if (latest == null) {
+            return Map.of();
+        }
+        Map<Long, Map<LocalDate, String>> statusByEmployee = statusByEmployee(latest);
+
+        LocalDate monthEnd = month.minusMonths(1).atEndOfMonth();
+        Map<Long, Integer> runs = new HashMap<>();
+        for (Map.Entry<Long, Map<LocalDate, String>> entry : statusByEmployee.entrySet()) {
+            Map<LocalDate, String> statusByDay = entry.getValue();
+            int run = 0;
+            for (LocalDate day = monthEnd;
+                    run < EngineInput.MAX_CONSECUTIVE_DAYS
+                            && "WORKING".equals(statusByDay.get(day));
+                    day = day.minusDays(1)) {
+                run++;
+            }
+            if (run > 0) {
+                runs.put(entry.getKey(), run);
+            }
+        }
+        return Map.copyOf(runs);
+    }
+
+    /**
+     * Weekly-off credits already earned in the part of the first ISO week that fell in
+     * the previous month. Without this a month that starts on a Tuesday would ask for a
+     * second rest day in a week that already had one.
+     *
+     * A WEEKLY_OFF and a regular CLOSED weekday both credit rest; a public holiday and
+     * leave do not, which is why only those two statuses are counted.
+     */
+    private Map<Long, Integer> boundaryCredits(YearMonth month) {
+        Roster previousRoster = previousRoster(month);
+        if (previousRoster == null) {
+            return Map.of();
+        }
+        String firstWeek = RestRules.isoWeekKey(month.atDay(1));
+        Map<Long, Integer> credits = new HashMap<>();
+        for (RosterDay day : rosterDays.findByRosterIdOrderByEmployeeIdAscDayAsc(previousRoster.getId())) {
+            if (!firstWeek.equals(RestRules.isoWeekKey(day.getDay()))) {
+                continue;
+            }
+            if ("WEEKLY_OFF".equals(day.getStatus()) || "CLOSED".equals(day.getStatus())) {
+                credits.merge(day.getEmployeeId(), 1, Integer::sum);
+            }
+        }
+        return Map.copyOf(credits);
+    }
+
+    /**
+     * The roster the new month should carry from: a published previous month if there is
+     * one, else the latest draft. Returns null when the previous month has no roster.
+     */
+    private Roster previousRoster(YearMonth month) {
+        List<Roster> previousRosters =
+                rosters.findByRosterMonthOrderByVersionDesc(month.minusMonths(1).toString());
+        if (previousRosters.isEmpty()) {
+            return null;
+        }
+        return previousRosters.stream()
+                .filter(r -> "PUBLISHED".equals(r.getStatus()))
+                .findFirst()
+                .orElse(previousRosters.get(0));
+    }
+
+    private Map<Long, Map<LocalDate, String>> statusByEmployee(Roster roster) {
+        Map<Long, Map<LocalDate, String>> statusByEmployee = new HashMap<>();
+        for (RosterDay day : rosterDays.findByRosterIdOrderByEmployeeIdAscDayAsc(roster.getId())) {
+            statusByEmployee.computeIfAbsent(day.getEmployeeId(), key -> new HashMap<>())
+                    .put(day.getDay(), day.getStatus());
+        }
+        return statusByEmployee;
     }
 
     /** Employees who are active but have no assignment this month. */

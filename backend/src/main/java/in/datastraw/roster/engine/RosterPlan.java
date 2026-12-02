@@ -23,7 +23,8 @@ public record RosterPlan(
         cells = List.copyOf(cells);
     }
 
-    public record Cell(long employeeId, LocalDate day, Long brandProcessId, DayStatus status) {
+    public record Cell(long employeeId, LocalDate day, Long brandProcessId, DayStatus status,
+            boolean relief) {
 
         public Cell {
             if (status == null) {
@@ -34,6 +35,14 @@ public record RosterPlan(
                         "WORKING requires a brand-process, and only WORKING may carry one: employee "
                                 + employeeId + " on " + day + " is " + status);
             }
+            if (relief && status != DayStatus.WORKING) {
+                throw new IllegalArgumentException("only a working day can be relief");
+            }
+        }
+
+        /** Backwards-compatible constructor for a cell that is not relief cover. */
+        public Cell(long employeeId, LocalDate day, Long brandProcessId, DayStatus status) {
+            this(employeeId, day, brandProcessId, status, false);
         }
 
         public boolean off() {

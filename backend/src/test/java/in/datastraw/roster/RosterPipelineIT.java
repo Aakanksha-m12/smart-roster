@@ -49,7 +49,7 @@ class RosterPipelineIT {
     private static final YearMonth FEBRUARY_2026 = YearMonth.of(2026, 2);
     private static final long SEED = 20260301L;
 
-    private static final int ROSTERED_EMPLOYEES = 32;
+    private static final int ROSTERED_EMPLOYEES = 34;
     private static final int BRAND_PROCESSES = 61;
     private static final int DAYS_IN_MARCH = 31;
     private static final int MARCH_ROSTER_DAYS = ROSTERED_EMPLOYEES * DAYS_IN_MARCH;
@@ -73,16 +73,16 @@ class RosterPipelineIT {
     private JdbcTemplate jdbc;
 
     @Test
-    void theRealDatasetAssemblesToThirtyTwoRosteredEmployeesAndSixtyOneProcesses() {
+    void theRealDatasetAssemblesToThirtyFourRosteredEmployeesAndSixtyOneProcesses() {
         EngineInput input = assembler.assemble(MARCH_2026, SEED);
 
         assertThat(input.employees()).hasSize(ROSTERED_EMPLOYEES);
         assertThat(input.brandProcesses()).hasSize(BRAND_PROCESSES);
         assertThat(input.assignments()).hasSize(81);
         assertThat(input.employees())
-                .as("Farhan Qureshi has no assignment and Kabir Anand is on the bench")
+                .as("Farhan Qureshi and Kabir Anand are rostered through eligibility, not assignments")
                 .extracting(EngineInput.EmployeeDef::id)
-                .doesNotContain(6L, 34L);
+                .contains(6L, 34L);
         assertThat(input.leaves())
                 .as("there is no APPROVED leave inside March 2026")
                 .isEmpty();

@@ -32,6 +32,9 @@ public class WeeklyOffPolicy {
     @Column(nullable = false)
     private Boolean flexible;
 
+    @Column(nullable = false, length = 16)
+    private String policy;
+
     protected WeeklyOffPolicy() {
     }
 
@@ -53,5 +56,16 @@ public class WeeklyOffPolicy {
 
     public Boolean getFlexible() {
         return flexible;
+    }
+
+    /**
+     * FIXED / PREFERRED / FLEXIBLE. Falls back to the legacy flag when an old row has
+     * not been backfilled, so the engine never silently loses a preference.
+     */
+    public String getPolicy() {
+        if (policy != null) {
+            return policy;
+        }
+        return Boolean.TRUE.equals(flexible) ? "FLEXIBLE" : "PREFERRED";
     }
 }

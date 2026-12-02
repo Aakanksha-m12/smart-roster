@@ -1,30 +1,29 @@
 package in.datastraw.roster.engine;
 
 import java.time.LocalDate;
-import java.time.temporal.WeekFields;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Runs before generation and answers one question: how many brand-days cannot be
- * covered, no matter how clever the scheduler is?
+ * Runs before generation and answers one question: how many slots cannot be covered,
+ * no matter how clever the scheduler is?
  *
- * required(brand) = sum over days of max(min_headcount) across the brand's processes
- * capacity(brand) = sum over assigned employees of workDays(employee)
- * gap(brand)      = max(0, required(brand) - capacity(brand))
+ * The brand-level gap is a conservative capacity floor:
  *
- * Capacity is deliberately counted once per brand and once per employee: an employee
- * shared by two brands is counted in both, and a multi-process employee is not counted
- * once per process. Both choices over-estimate capacity, so the resulting gap is a valid
- * LOWER bound on uncovered slots - it can under-report a gap but never invent one.
+ *   required(brand) = sum over days of max(min_headcount) across the brand's processes
+ *   capacity(brand) = sum over people who can serve the brand of workDays(person)
+ *   gap(brand)      = max(0, required(brand) - capacity(brand))
  *
- * allocation_pct is not a capacity input any more. A 20% share is a planning label, not
- * a physical limit, and treating it as one is what made "structurally infeasible" fire
- * on brands that were in fact staffed.
+ * The per-process/day report is the useful one: it checks qualified, unblocked people
+ * against required headcount and states the cause - leave, holiday, a sole owner on a
+ * weekly off, or simply too few trained people. Every gap carries a reason.
+ *
+ * allocation_pct is a planning label, not capacity; employment_type does not change it.
  */
 public final class FeasibilityChecker {
 
@@ -37,16 +36,33 @@ public final class FeasibilityChecker {
             boolean structurallyInfeasible) {
     }
 
-    public record Result(int gapLowerBound, List<BrandGap> perBrand, List<String> warnings) {
+    public record ProcessGap(
+            LocalDate day,
+            long brandId,
+            long brandProcessId,
+            int required,
+            int eligible,
+            int available,
+            String reason) {
+    }
+
+    public record Result(int gapLowerBound, List<BrandGap> perBrand, List<String> warnings,
+            List<ProcessGap> processGaps) {
     }
 
     private final EngineInput input;
     private final DemandGrid grid;
+    private final AssignmentIndex assignments;
+    private final AvailabilityIndex availability;
+    private final OffPolicy policy;
     private final Map<Long, List<EngineInput.AssignmentDef>> byBrand = new HashMap<>();
 
     public FeasibilityChecker(EngineInput input, DemandGrid grid) {
         this.input = input;
         this.grid = grid;
+        this.assignments = new AssignmentIndex(input);
+        this.availability = new AvailabilityIndex(input, grid.days());
+        this.policy = new OffPolicy(input, grid);
         for (EngineInput.AssignmentDef a : input.assignments()) {
             Long brand = grid.brandOf(a.brandProcessId());
             if (brand != null) {
@@ -60,6 +76,7 @@ public final class FeasibilityChecker {
         LocalDate last = grid.days().get(grid.days().size() - 1);
         List<BrandGap> gaps = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
+        List<ProcessGap> processGaps = perProcessGaps();
         int total = 0;
 
         for (long brandId : grid.brandIdsByPriority()) {
@@ -76,6 +93,19 @@ public final class FeasibilityChecker {
                     continue;
                 }
                 capacity += workDays(employee, grid.days());
+            }
+
+            // Qualified people who are not assigned still make the floor more honest.
+            for (EngineInput.BrandProcessDef bp : assignments.processesOfBrand(brandId)) {
+                for (EngineInput.EligibilityDef eligible : input.eligibility()) {
+                    if (eligible.processId() != bp.processId()) {
+                        continue;
+                    }
+                    EngineInput.EmployeeDef employee = employee(eligible.employeeId());
+                    if (employee != null && people.add(employee.id())) {
+                        capacity += workDays(employee, grid.days());
+                    }
+                }
             }
 
             int gap = Math.max(0, requiredSlots - capacity);
@@ -107,18 +137,66 @@ public final class FeasibilityChecker {
             }
         }
 
-        return new Result(total, List.copyOf(gaps), List.copyOf(warnings));
+        for (ProcessGap gap : processGaps) {
+            warnings.add("Brand-process " + gap.brandProcessId() + " on " + gap.day()
+                    + ": needs " + gap.required() + ", " + gap.available()
+                    + " available - " + gap.reason());
+        }
+
+        return new Result(total, List.copyOf(gaps), List.copyOf(warnings),
+                List.copyOf(processGaps));
+    }
+
+    /** Per process/day: qualified and unblocked people against required headcount. */
+    private List<ProcessGap> perProcessGaps() {
+        List<ProcessGap> out = new ArrayList<>();
+        for (EngineInput.BrandProcessDef bp : input.brandProcesses()) {
+            for (LocalDate day : grid.days()) {
+                int required = grid.required(bp.id(), day);
+                if (required <= 0) {
+                    continue;
+                }
+                int eligible = 0;
+                int available = 0;
+                int onLeave = 0;
+                for (EngineInput.EmployeeDef employee : input.employees()) {
+                    if (!assignments.assignedTo(employee.id(), bp.id(), day)
+                            && !assignments.eligibleForProcess(employee.id(), bp.processId())) {
+                        continue;
+                    }
+                    eligible++;
+                    AvailabilityIndex.Reason reason = availability.reason(employee.id(), day, grid.days());
+                    if (reason == AvailabilityIndex.Reason.AVAILABLE) {
+                        available++;
+                    } else if (reason == AvailabilityIndex.Reason.LEAVE) {
+                        onLeave++;
+                    }
+                }
+                if (available >= required) {
+                    continue;
+                }
+                String cause;
+                if (eligible == 0) {
+                    cause = "nobody is trained for this process";
+                } else if (available == 0) {
+                    cause = onLeave > 0 ? "every qualified person is on leave or unavailable"
+                            : "every qualified person is on a weekly off or unavailable";
+                } else {
+                    cause = (eligible == 1 ? "the sole owner is unavailable"
+                            : (eligible - available) + " qualified person(s) unavailable")
+                            + (onLeave > 0 ? " (leave)" : "");
+                }
+                out.add(new ProcessGap(day, bp.brandId(), bp.id(), required, eligible, available, cause));
+            }
+        }
+        return out;
     }
 
     /** Days this employee can actually work: month minus leave, blocks and forced weekly offs. */
     public int workDays(EngineInput.EmployeeDef employee, List<LocalDate> days) {
         int unavailable = 0;
         for (LocalDate d : days) {
-            boolean leave = input.leaves().stream()
-                    .anyMatch(l -> l.employeeId() == employee.id() && l.covers(d));
-            boolean blocked = input.blocks().stream()
-                    .anyMatch(b -> b.employeeId() == employee.id() && b.covers(d));
-            if (leave || blocked) {
+            if (availability.isBlocked(employee.id(), d, days)) {
                 unavailable++;
             }
         }
@@ -129,28 +207,12 @@ public final class FeasibilityChecker {
     /**
      * How many offs the rule forces inside this month.
      *
-     * ROLLING_7 needs floor(schedulableDays/7): 31 working days need four offs, not
-     * five, because four offs can split the month into runs of at most six working days.
-     * A Mon-Sat employee has 26 schedulable days and therefore needs three offs, which
-     * can land on the Sundays the client calendar already closes. ONE_PER_ISO_WEEK counts
-     * every ISO week the month touches, which is the calendar-based variant.
+     * Delegates to {@link OffPolicy}: ROLLING_7 uses the exact rest minimum (including
+     * carry); ONE_PER_ISO_WEEK counts each ISO week the month touches, with the boundary
+     * week seeded by the previous month's credits.
      */
     public int forcedOffs(EngineInput.EmployeeDef employee, List<LocalDate> days) {
-        if (employee.rule() == EngineInput.WeeklyOffRule.ONE_PER_ISO_WEEK) {
-            return isoWeeks(days) * employee.offsPerWeek();
-        }
-        int schedulable = grid.schedulableDays(employee.id());
-        return (schedulable / 7) * employee.offsPerWeek();
-    }
-
-    private static int isoWeeks(List<LocalDate> days) {
-        Set<String> weeks = new HashSet<>();
-        for (LocalDate d : days) {
-            int week = d.get(WeekFields.ISO.weekOfWeekBasedYear());
-            int year = d.get(WeekFields.ISO.weekBasedYear());
-            weeks.add(year + "-" + week);
-        }
-        return weeks.size();
+        return policy.requiredOffs(employee, availability);
     }
 
     private EngineInput.EmployeeDef employee(long id) {

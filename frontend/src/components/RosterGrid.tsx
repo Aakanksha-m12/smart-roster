@@ -2,6 +2,7 @@ import { Fragment } from 'react'
 
 export type CellTone =
   | 'working'
+  | 'relief'
   | 'off'
   | 'holiday'
   | 'leave'
@@ -18,6 +19,8 @@ export interface GridCell {
   tone: CellTone
   title?: string
   clickable?: boolean
+  /** A manager locked this cell; a repair must not change it. */
+  locked?: boolean
 }
 
 export interface GridRow {
@@ -168,9 +171,15 @@ export function RosterGrid({
                     </th>
                     {row.cells.map((cell, index) => {
                       const day = days[index]
-                      const className = `cell tone-${cell.tone}`
+                      const className = `cell tone-${cell.tone}${
+                        cell.locked ? ' cell-locked' : ''
+                      }`
                       return (
-                        <td key={day} className={className} title={cell.title}>
+                        <td
+                          key={day}
+                          className={className}
+                          title={cell.locked ? `${cell.title ?? cell.text} (locked)` : cell.title}
+                        >
                           {onCellClick && cell.clickable ? (
                             <button
                               type="button"
@@ -179,9 +188,13 @@ export function RosterGrid({
                               aria-label={`${row.label} on ${day}: ${cell.title ?? cell.text}. Edit.`}
                             >
                               {cell.text}
+                              {cell.locked && <span className="cell-lock">•</span>}
                             </button>
                           ) : (
-                            <span className="cell-text">{cell.text}</span>
+                            <span className="cell-text">
+                              {cell.text}
+                              {cell.locked && <span className="cell-lock">•</span>}
+                            </span>
                           )}
                         </td>
                       )

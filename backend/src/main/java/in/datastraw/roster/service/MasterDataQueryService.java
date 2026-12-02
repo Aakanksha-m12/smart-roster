@@ -66,7 +66,7 @@ public class MasterDataQueryService {
                 .toList();
 
         List<EmployeeRow> employees = snapshot.visibleEmployeesSorted().stream()
-                .map(employee -> toEmployeeRow(employee, snapshot))
+                .map(employee -> toEmployeeRow(employee, snapshot, user.isAdmin()))
                 .toList();
 
         List<AssignmentRow> assignments = snapshot.assignments().stream()
@@ -107,11 +107,15 @@ public class MasterDataQueryService {
                 calendars, policies, holidays);
     }
 
-    private static EmployeeRow toEmployeeRow(Employee employee, MasterDataLookup.Snapshot snapshot) {
+    private static EmployeeRow toEmployeeRow(Employee employee, MasterDataLookup.Snapshot snapshot,
+            boolean includeContact) {
         Pod pod = snapshot.podById().get(employee.getPodId());
         return new EmployeeRow(employee.getId(), employee.getCode(), employee.getFullName(),
                 employee.getPodId(), pod == null ? null : pod.getName(),
-                employee.getRoleTitle(), employee.getStatus());
+                employee.getRoleTitle(), employee.getStatus(),
+                includeContact ? employee.getEmail() : null,
+                includeContact ? employee.getEmploymentType() : null,
+                includeContact ? employee.getJoinedOn() : null);
     }
 
     private static BrandProcessRow toBrandProcessRow(BrandProcess bp,

@@ -2,12 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError, api, downloadFile, errorMessage } from '../api/client'
 import type {
   CellEditResult,
+  CellRow,
+  ConflictDto,
   ConflictReport,
   CoverageReport,
+  CoverageSummary,
   EmployeeRow,
   MasterData,
+  OffSwapResult,
   RosterSummary,
   RosterView,
+  VersionDiff,
 } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
 import { EditCellDialog } from '../components/EditCellDialog'
@@ -48,9 +53,12 @@ const EMPLOYEE_VIEW_TABS = VIEW_TABS.filter((tab) => tab.id === 'employee')
 
 const LEGEND = [
   { tone: 'working', label: 'Working' },
+  { tone: 'relief', label: 'Relief (temporary)' },
   { tone: 'off', label: 'Weekly off' },
   { tone: 'leave', label: 'Leave' },
   { tone: 'unavailable', label: 'Unavailable' },
+  { tone: 'closed', label: 'Closed (rest)' },
+  { tone: 'idle', label: 'Available, unused' },
   { tone: 'gap', label: 'Coverage gap' },
 ]
 
@@ -69,17 +77,12 @@ function coverageBlockers(report: ConflictReport | null) {
   ).length ?? 0
 }
 
-function applyEdit(view: RosterView, result: CellEditResult): RosterView {
-  const cells = view.cells.filter(
-    (cell) => !(cell.employeeId === result.cell.employeeId && cell.day === result.cell.day),
-  )
-  cells.push(result.cell)
-  return {
-    ...view,
-    cells,
-    rowVersion: result.rowVersion,
-    coverage: result.coverage,
-  }
+function mergeCells(existing: CellRow[], changed: CellRow[]): CellRow[] {
+  const keys = new Set(changed.map((cell) => `${cell.employeeId}:${cell.day}`))
+  return [
+    ...existing.filter((cell) => !keys.has(`${cell.employeeId}:${cell.day}`)),
+    ...changed,
+  ]
 }
 
 export function RosterPage({
@@ -110,6 +113,7 @@ export function RosterPage({
   const [busy, setBusy] = useState(false)
   const [period, setPeriod] = useState<Period>('month')
   const [weekStart, setWeekStart] = useState(0)
+  const [diff, setDiff] = useState<VersionDiff | null>(null)
 
   useEffect(() => {
     setPeriod('month')
@@ -292,7 +296,20 @@ export function RosterPage({
     if (!view) {
       return
     }
-    if (!acknowledgeGaps) {
+    let reason: string | undefined
+    if (acknowledgeGaps) {
+      const entered = window.prompt(
+        'Publishing with uncovered slots needs a written reason for the audit log. Why is this shortfall acceptable?',
+      )
+      if (!entered?.trim()) {
+        setNotice({
+          kind: 'warn',
+          text: 'A written reason is required to publish a roster with coverage gaps.',
+        })
+        return
+      }
+      reason = entered.trim()
+    } else {
       const confirmed = window.confirm(
         `Publish version ${view.version} for ${month}? Published rosters become read-only.`,
       )
@@ -304,7 +321,7 @@ export function RosterPage({
     setNotice(null)
     setBlocked(null)
     try {
-      await api.publish(month, view.version, acknowledgeGaps)
+      await api.publish(month, view.version, acknowledgeGaps, reason)
       setNotice({ kind: 'ok', text: `Version ${view.version} is published.` })
       onRefresh()
     } catch (cause) {
@@ -315,6 +332,56 @@ export function RosterPage({
       } else {
         setNotice({ kind: 'error', text: errorMessage(cause) })
       }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function repair() {
+    if (!view) {
+      return
+    }
+    const reason = window.prompt(
+      `Repair version ${view.version} for ${month}? Locked cells are kept and only affected people are re-solved. Optional reason for the audit log:`,
+      '',
+    )
+    if (reason == null) {
+      return
+    }
+    setBusy(true)
+    setNotice(null)
+    try {
+      const result = await api.repair(month, view.version, reason.trim() || undefined)
+      setDiff(result.diff)
+      setNotice({
+        kind: 'ok',
+        text: `Repaired v${result.diff.beforeVersion} into v${result.diff.afterVersion}: ${result.diff.changedCells} cell(s) changed.`,
+      })
+      onSelectVersion(result.roster.version)
+      onRefresh()
+    } catch (cause) {
+      setNotice({ kind: 'error', text: errorMessage(cause) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function showDiff() {
+    if (!view) {
+      return
+    }
+    const previous = [...versions]
+      .filter((entry) => entry.version < view.version)
+      .sort((a, b) => b.version - a.version)[0]
+    if (!previous) {
+      setNotice({ kind: 'info', text: 'There is no earlier version to compare against.' })
+      return
+    }
+    setBusy(true)
+    try {
+      setDiff(await api.diff(month, previous.version, view.version))
+    } catch (cause) {
+      setNotice({ kind: 'error', text: errorMessage(cause) })
     } finally {
       setBusy(false)
     }
@@ -350,22 +417,37 @@ export function RosterPage({
     }
   }
 
-  function handleSaved(result: CellEditResult) {
-    setView((previous) => (previous ? applyEdit(previous, result) : previous))
+  function applySaved(
+    cells: CellRow[],
+    coverage: CoverageSummary,
+    rowVersion: number,
+    conflicts: ConflictDto[],
+    message: string,
+  ) {
+    setView((previous) =>
+      previous
+        ? {
+            ...previous,
+            cells: mergeCells(previous.cells, cells),
+            coverage,
+            rowVersion,
+          }
+        : previous,
+    )
     setEditTarget(null)
-    const blockers = result.conflicts.filter((conflict) => conflict.blocker).length
+    const blockers = conflicts.filter((conflict) => conflict.blocker).length
     if (blockers > 0) {
       setNotice({
         kind: 'warn',
-        text: `Saved, but this leaves ${blockers} blocking conflict${blockers === 1 ? '' : 's'}. The roster cannot be published until they are resolved.`,
+        text: `${message}, but this leaves ${blockers} blocking conflict${blockers === 1 ? '' : 's'}. The roster cannot be published until they are resolved.`,
       })
-    } else if (result.conflicts.length > 0) {
+    } else if (conflicts.length > 0) {
       setNotice({
         kind: 'warn',
-        text: `Saved with ${result.conflicts.length} conflict${result.conflicts.length === 1 ? '' : 's'} reported.`,
+        text: `${message} with ${conflicts.length} conflict${conflicts.length === 1 ? '' : 's'} reported.`,
       })
     } else {
-      setNotice({ kind: 'ok', text: 'Cell updated.' })
+      setNotice({ kind: 'ok', text: message })
     }
     if (view) {
       api
@@ -373,6 +455,20 @@ export function RosterPage({
         .then(setCoverage)
         .catch(() => undefined)
     }
+  }
+
+  function handleSaved(result: CellEditResult) {
+    applySaved([result.cell], result.coverage, result.rowVersion, result.conflicts, 'Cell updated')
+  }
+
+  function handleOffSwap(result: OffSwapResult) {
+    applySaved(
+      result.cells,
+      result.coverage,
+      result.rowVersion,
+      result.conflicts,
+      'Weekly off moved',
+    )
   }
 
   if (loading) {
@@ -451,6 +547,16 @@ export function RosterPage({
               Generate
             </button>
           )}
+          {canManage && versions.length > 1 && (
+            <button type="button" className="btn ghost" onClick={() => void showDiff()} disabled={busy}>
+              Compare
+            </button>
+          )}
+          {canAdmin && view.status === 'DRAFT' && (
+            <button type="button" className="btn ghost" onClick={() => void repair()} disabled={busy}>
+              Repair
+            </button>
+          )}
           {canAdmin && view.status === 'DRAFT' && (
             <button
               type="button"
@@ -501,6 +607,83 @@ export function RosterPage({
             </>
           )}
         </Banner>
+      )}
+
+      {diff && (
+        <section className="diff-panel" aria-label="Version differences">
+          <div className="coverage-panel-head">
+            <h2>
+              Version diff · v{diff.beforeVersion} → v{diff.afterVersion}
+            </h2>
+            <button type="button" className="link-button" onClick={() => setDiff(null)}>
+              Close
+            </button>
+          </div>
+          <ul className="diff-summary">
+            {diff.summary.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+          <div className="diff-coverage">
+            <span>
+              Before: {diff.beforeCoverage.covered}/{diff.beforeCoverage.required} covered,{' '}
+              {diff.beforeCoverage.deficit} short
+            </span>
+            <span>
+              After: {diff.afterCoverage.covered}/{diff.afterCoverage.required} covered,{' '}
+              {diff.afterCoverage.deficit} short
+            </span>
+            <span>
+              {diff.afterConflicts.blockers} blocker(s), {diff.afterConflicts.high} high,{' '}
+              {diff.afterConflicts.medium} medium
+            </span>
+          </div>
+          {diff.changes.length === 0 ? (
+            <p className="muted">No cells changed between these versions.</p>
+          ) : (
+            <div className="diff-table-wrap">
+              <table className="diff-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Day</th>
+                    <th scope="col">Employee</th>
+                    <th scope="col">Change</th>
+                    <th scope="col">Before</th>
+                    <th scope="col">After</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {diff.changes.slice(0, 200).map((change) => (
+                    <tr key={`${change.employeeId}-${change.day}`}>
+                      <td>{formatDay(change.day)}</td>
+                      <td>{change.employeeName ?? `Employee ${change.employeeId}`}</td>
+                      <td>
+                        <span className="chip">{change.change.replace('_', ' ')}</span>
+                      </td>
+                      <td>
+                        {change.beforeStatus ?? '—'}
+                        {change.beforeBrandProcessId != null
+                          ? ` · bp${change.beforeBrandProcessId}`
+                          : ''}
+                      </td>
+                      <td>
+                        {change.afterStatus ?? '—'}
+                        {change.afterBrandProcessId != null
+                          ? ` · bp${change.afterBrandProcessId}`
+                          : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {diff.changes.length > 200 && (
+                <p className="muted">
+                  Showing the first 200 of {diff.changes.length} changed cells.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {visibleHolidays.length > 0 && (
@@ -689,6 +872,7 @@ export function RosterPage({
           day={editTarget.day}
           onClose={() => setEditTarget(null)}
           onSaved={handleSaved}
+          onOffSwap={handleOffSwap}
           onStale={() => {
             setEditTarget(null)
             setNotice({

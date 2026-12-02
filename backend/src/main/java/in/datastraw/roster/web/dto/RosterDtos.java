@@ -24,6 +24,10 @@ public final class RosterDtos {
             LocalDateTime publishedAt) {
     }
 
+    /**
+     * A roster-safe employee row. Contact details are only filled for an administrator
+     * reading master data, so the roster view never leaks them to a pod lead or employee.
+     */
     public record EmployeeRow(
             Long id,
             String code,
@@ -31,7 +35,15 @@ public final class RosterDtos {
             Long podId,
             String podName,
             String roleTitle,
-            String status) {
+            String status,
+            String email,
+            String employmentType,
+            LocalDate joinedOn) {
+
+        public EmployeeRow(Long id, String code, String fullName, Long podId, String podName,
+                String roleTitle, String status) {
+            this(id, code, fullName, podId, podName, roleTitle, status, null, null, null);
+        }
     }
 
     public record BrandProcessRow(
@@ -52,7 +64,15 @@ public final class RosterDtos {
             Long employeeId,
             LocalDate day,
             String status,
-            Long brandProcessId) {
+            Long brandProcessId,
+            Boolean relief,
+            Boolean locked,
+            String note) {
+
+        /** Existing callers build a cell without relief or lock metadata. */
+        public CellRow(Long employeeId, LocalDate day, String status, Long brandProcessId) {
+            this(employeeId, day, status, brandProcessId, null, null, null);
+        }
     }
 
     public record CoverageSummary(
@@ -174,5 +194,41 @@ public final class RosterDtos {
             CoverageSummary coverage,
             Integer rowVersion,
             List<ConflictDto> conflicts) {
+    }
+
+    // ------------------------------------------------------- repair and diff
+
+    public record RepairRequest(
+            @Size(max = 255) String reason,
+            Long seed) {
+    }
+
+    public record DiffCell(
+            Long employeeId,
+            String employeeName,
+            LocalDate day,
+            String beforeStatus,
+            String afterStatus,
+            Long beforeBrandProcessId,
+            Long afterBrandProcessId,
+            String change) {
+    }
+
+    public record VersionDiff(
+            Long beforeRosterId,
+            Integer beforeVersion,
+            Long afterRosterId,
+            Integer afterVersion,
+            CoverageSummary beforeCoverage,
+            CoverageSummary afterCoverage,
+            int changedCells,
+            List<DiffCell> changes,
+            List<String> summary,
+            ConflictSummary afterConflicts) {
+    }
+
+    public record RepairResult(
+            RosterSummary roster,
+            VersionDiff diff) {
     }
 }

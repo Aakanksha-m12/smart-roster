@@ -39,6 +39,7 @@ function employeeCell(
   if (!cell) {
     return { text: '·', tone: 'empty', clickable }
   }
+  const locked = cell.locked === true
   switch (cell.status) {
     case 'WORKING': {
       const brandProcess = cell.brandProcessId
@@ -48,26 +49,56 @@ function employeeCell(
         ? `${brandProcess.brandName ?? 'Brand'} / ${brandProcess.processName ?? 'Process'}`
         : 'Working'
       return {
-        text: brandProcess?.processCode ?? 'W',
-        tone: 'working',
-        title: label,
+        text: cell.relief ? `${brandProcess?.processCode ?? 'W'}*` : brandProcess?.processCode ?? 'W',
+        tone: cell.relief ? 'relief' : 'working',
+        title: cell.relief
+          ? `${label} (relief - not their assigned process)`
+          : label,
         clickable,
+        locked,
       }
     }
     case 'LEAVE':
-      return { text: 'LV', tone: 'leave', title: 'Approved leave', clickable }
+      return { text: 'LV', tone: 'leave', title: 'Approved leave', clickable, locked }
     case 'PUBLIC_HOLIDAY':
-      return { text: 'PH', tone: 'holiday', title: 'Public holiday', clickable }
+      return { text: 'PH', tone: 'holiday', title: 'Public holiday', clickable, locked }
     case 'COMP_OFF':
-      return { text: 'CO', tone: 'comp', title: 'Comp-off', clickable }
+      return {
+        text: 'CO',
+        tone: 'comp',
+        title: 'Comp-off (availed from earned credit)',
+        clickable,
+        locked,
+      }
     case 'UNAVAILABLE':
-      return { text: 'BLK', tone: 'unavailable', title: 'Unavailable', clickable }
+      return {
+        text: 'BLK',
+        tone: 'unavailable',
+        title: cell.note ? `Unavailable: ${cell.note}` : 'Unavailable',
+        clickable,
+        locked,
+      }
+    case 'CLOSED':
     case 'NOT_SCHEDULED':
-      return { text: '·', tone: 'idle', title: 'Client calendar closed', clickable }
+      return {
+        text: '·',
+        tone: 'closed',
+        title: 'Client calendar closed (counts towards weekly rest)',
+        clickable,
+        locked,
+      }
+    case 'IDLE_AVAILABLE':
+      return {
+        text: 'IDL',
+        tone: 'idle',
+        title: 'Available but not scheduled - capacity was left unused',
+        clickable,
+        locked,
+      }
     case 'WEEKLY_OFF':
-      return { text: 'OFF', tone: 'off', title: 'Weekly off', clickable }
+      return { text: 'OFF', tone: 'off', title: 'Weekly off', clickable, locked }
     default:
-      return { text: '·', tone: 'empty', title: 'No data for this day', clickable }
+      return { text: '·', tone: 'empty', title: 'No data for this day', clickable, locked }
   }
 }
 

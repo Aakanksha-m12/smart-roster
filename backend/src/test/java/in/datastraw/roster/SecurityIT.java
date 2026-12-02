@@ -103,9 +103,9 @@ class SecurityIT {
         Client admin = login(ADMIN, ADMIN_PASSWORD);
         JsonNode view = getJson(admin, "/api/rosters/" + APRIL);
 
-        assertThat(view.get("employees").size()).isEqualTo(32);
+        assertThat(view.get("employees").size()).isEqualTo(34);
         assertThat(view.get("days").size()).isEqualTo(30);
-        assertThat(view.get("cells").size()).isEqualTo(32 * 30);
+        assertThat(view.get("cells").size()).isEqualTo(34 * 30);
         assertThat(view.get("coverage").get("required").asInt()).isPositive();
     }
 
@@ -118,9 +118,12 @@ class SecurityIT {
         MvcResult publish = mockMvc.perform(withSession(
                         post("/api/rosters/2026-06/publish")
                                 .param("version", "1")
-                                .param("acknowledgeGaps", "true"), admin))
+                                .param("acknowledgeGaps", "true")
+                                .param("reason", "June coverage shortfall accepted for the access test"), admin))
                 .andReturn();
-        assertThat(publish.getResponse().getStatus()).isEqualTo(200);
+        assertThat(publish.getResponse().getStatus())
+                .as(publish.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .isEqualTo(200);
 
         Client employee = login(EMPLOYEE, EMPLOYEE_PASSWORD);
         JsonNode view = getJson(employee, "/api/rosters/2026-06");
@@ -234,7 +237,8 @@ class SecurityIT {
         MvcResult accepted = mockMvc.perform(withSession(
                         post("/api/rosters/2026-05/publish")
                                 .param("version", "1")
-                                .param("acknowledgeGaps", "true"), admin))
+                                .param("acknowledgeGaps", "true")
+                                .param("reason", "May coverage shortfall accepted by the test"), admin))
                 .andReturn();
         assertThat(accepted.getResponse().getStatus()).isEqualTo(200);
         JsonNode body = objectMapper.readTree(

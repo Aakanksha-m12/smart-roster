@@ -24,6 +24,7 @@ public final class RosterGenerator {
         RosterState state = RosterState.create(input, grid);
         new OffPlacer(input, grid, checker).place(state);
         new DayAssigner(input, grid).assign(state);
+        new ReliefAssigner(input, grid).assign(state);
 
         RosterScorer scorer = new RosterScorer(input, grid);
         new LocalSearch(input, grid, scorer, input.seed(), iterations).improve(state);

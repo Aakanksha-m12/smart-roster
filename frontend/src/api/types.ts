@@ -9,6 +9,9 @@ export type DayStatus =
   | 'LEAVE'
   | 'COMP_OFF'
   | 'UNAVAILABLE'
+  | 'CLOSED'
+  | 'IDLE_AVAILABLE'
+  /** Only seen on rosters written before the status split. */
   | 'NOT_SCHEDULED'
 export type RosterStatus = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED'
 export type Severity = 'BLOCKER' | 'HIGH' | 'MEDIUM' | 'LOW'
@@ -54,6 +57,10 @@ export interface EmployeeRow {
   podName?: string
   roleTitle?: string
   status: string
+  /** Only present when an administrator reads master data. */
+  email?: string
+  employmentType?: string
+  joinedOn?: string
 }
 
 export interface BrandProcessRow {
@@ -75,6 +82,11 @@ export interface CellRow {
   day: string
   status: DayStatus
   brandProcessId?: number
+  /** True when the person helped a process they are not assigned to. */
+  relief?: boolean
+  /** A repair keeps a locked cell exactly as a manager left it. */
+  locked?: boolean
+  note?: string
 }
 
 export interface RosterView {
@@ -274,9 +286,87 @@ export interface LeaveRow {
   overrideBlocker?: boolean
 }
 
+export interface LeaveCreateRequest {
+  employeeId?: number | null
+  leaveType: string
+  fromDate: string
+  toDate: string
+  reason?: string | null
+}
+
+export interface LeavePreview {
+  employeeId: number
+  fromDate: string
+  toDate: string
+  calendarDays: number
+  weekdays: number
+  months: string[]
+  scheduledWorkingDays: number
+  coverageAtRisk: number
+  affectedBrandProcesses: string[]
+  rosterExists: boolean
+  publishedOverlap: boolean
+  regenerationRecommended: boolean
+  warnings: string[]
+}
+
 export interface LeaveDecisionResult {
   leave: LeaveRow
   regenerationRecommended: boolean
+}
+
+export interface OffSwapRequest {
+  employeeId: number
+  fromDay: string
+  toDay: string
+  rowVersion?: number | null
+  note?: string | null
+}
+
+export interface OffSwapPreview {
+  feasible: boolean
+  reason?: string
+  brandProcessId?: number
+  brandProcessLabel?: string
+  warnings: string[]
+}
+
+export interface OffSwapResult {
+  cells: CellRow[]
+  coverage: CoverageSummary
+  rowVersion: number
+  conflicts: ConflictDto[]
+}
+
+export interface CompOffRequest {
+  employeeId: number
+  day: string
+  rowVersion?: number | null
+  note?: string | null
+}
+
+export interface CompOffCreditRequest {
+  employeeId: number
+  earnedOn: string
+  expiresOn?: string | null
+  note?: string | null
+}
+
+export interface CompOffCredit {
+  id: number
+  employeeId: number
+  employeeName?: string
+  earnedOn: string
+  status: 'EARNED' | 'AVAILED' | 'EXPIRED' | 'REVOKED'
+  availedOn?: string
+  expiresOn?: string
+  note?: string
+}
+
+export interface CompOffSummary {
+  employeeId: number
+  available: number
+  credits: CompOffCredit[]
 }
 
 export interface EmployeeLeaveImpact {
@@ -294,4 +384,80 @@ export interface LeaveImpact {
   approvedPersonDays: number
   pendingPersonDays: number
   employees: EmployeeLeaveImpact[]
+}
+
+// ------------------------------------------------------------ repair and diff
+
+export interface RepairRequest {
+  reason?: string | null
+  seed?: number
+}
+
+export interface DiffCell {
+  employeeId: number
+  employeeName?: string
+  day: string
+  beforeStatus?: DayStatus
+  afterStatus?: DayStatus
+  beforeBrandProcessId?: number
+  afterBrandProcessId?: number
+  change: 'ADDED' | 'REMOVED' | 'STATUS_CHANGED' | 'PROCESS_CHANGED'
+}
+
+export interface VersionDiff {
+  beforeRosterId: number
+  beforeVersion: number
+  afterRosterId: number
+  afterVersion: number
+  beforeCoverage: CoverageSummary
+  afterCoverage: CoverageSummary
+  changedCells: number
+  changes: DiffCell[]
+  summary: string[]
+  afterConflicts: ConflictSummary
+}
+
+export interface RepairResult {
+  roster: RosterSummary
+  diff: VersionDiff
+}
+
+// -------------------------------------------------------------- master data
+
+export interface BrandProcessCreateRequest {
+  brandId: number
+  processId: number
+  operatingCalendarId: number
+  minHeadcount?: number
+  priority?: number
+}
+
+export interface CoverageOverrideRequest {
+  brandProcessId: number
+  day: string
+  requiredHeadcount: number
+  reason?: string | null
+}
+
+export interface EligibilityRequest {
+  employeeId: number
+  processId: number
+  level?: string
+}
+
+export interface OperatingCalendarRequest {
+  code: string
+  name: string
+  weekdayMask: number
+  worksOnPublicHoliday?: boolean
+}
+
+export interface CalendarImpact {
+  calendarId: number
+  code: string
+  name: string
+  brandProcessCount: number
+  brandProcessIds: number[]
+  publishedWorkingDays: number
+  warnings: string[]
 }

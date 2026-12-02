@@ -146,18 +146,24 @@ public class ConflictService {
                 day.getEmployeeId(),
                 day.getDay(),
                 day.getBrandProcessId(),
-                toStatus(day.getStatus()));
+                toStatus(day.getStatus()),
+                Boolean.TRUE.equals(day.getRelief()));
     }
 
     private static DayStatus toStatus(String status) {
+        if (status == null) {
+            return DayStatus.CORRUPT;
+        }
         return switch (status) {
             case "WORKING" -> DayStatus.WORKING;
+            case "WEEKLY_OFF" -> DayStatus.WEEKLY_OFF;
             case "LEAVE" -> DayStatus.LEAVE;
             case "UNAVAILABLE" -> DayStatus.UNAVAILABLE;
             case "PUBLIC_HOLIDAY" -> DayStatus.PUBLIC_HOLIDAY;
             case "COMP_OFF" -> DayStatus.COMP_OFF;
-            case "NOT_SCHEDULED" -> DayStatus.NOT_SCHEDULED;
-            default -> DayStatus.WEEKLY_OFF;
+            case "CLOSED", "NOT_SCHEDULED" -> DayStatus.CLOSED;
+            case "IDLE_AVAILABLE" -> DayStatus.IDLE_AVAILABLE;
+            default -> DayStatus.CORRUPT;
         };
     }
 }

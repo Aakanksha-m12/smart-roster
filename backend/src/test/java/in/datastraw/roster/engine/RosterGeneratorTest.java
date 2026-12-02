@@ -48,8 +48,8 @@ class RosterGeneratorTest {
                 .allMatch(c -> c.status() == DayStatus.LEAVE);
 
         assertThat(plan.offDays(1))
-                .as("three leave days plus four forced weekly offs")
-                .isEqualTo(7);
+                .as("three leave days plus three forced weekly offs: leave splits a rest stretch")
+                .isEqualTo(6);
     }
 
     @Test
@@ -133,8 +133,8 @@ class RosterGeneratorTest {
                 .allMatch(c -> c.status() == DayStatus.LEAVE);
         assertThat(plan.daysWith(DayStatus.LEAVE)).isEqualTo(3);
         assertThat(plan.daysWith(DayStatus.WORKING))
-                .as("31 days, four weekly offs and three leave days")
-                .isEqualTo(24);
+                .as("31 days, three weekly offs and three leave days")
+                .isEqualTo(25);
     }
 
     @Test
@@ -158,7 +158,97 @@ class RosterGeneratorTest {
         assertThat(plan.daysWith(DayStatus.PUBLIC_HOLIDAY)).isGreaterThanOrEqualTo(1);
     }
 
+    @Test
+    void aCarriedSixDayRunForcesTheFirstDayOff() {
+        EngineInput input = withCarry(aurelia(List.of()), Map.of(1L, 6));
+
+        RosterPlan plan = new RosterGenerator().generate(input);
+
+        assertThat(plan.cells())
+                .filteredOn(c -> c.employeeId() == 1
+                        && c.day().equals(LocalDate.of(2026, 3, 1)))
+                .singleElement()
+                .satisfies(c -> assertThat(c.status()).isEqualTo(DayStatus.WEEKLY_OFF));
+        assertThat(plan.daysWith(DayStatus.WEEKLY_OFF))
+                .as("floor((6 + 31) / 7) = 5 offs once the carried run is counted")
+                .isEqualTo(5);
+        assertThat(plan.score().consecutive()).isZero();
+        assertThat(plan.score().restGap()).isZero();
+    }
+
+    @Test
+    void oneOffPerIsoWeekSurvivesLocalSearch() {
+        EngineInput input = new EngineInput(
+                MARCH_2026,
+                List.of(new EngineInput.BrandProcessDef(1, 1, 1, MASK_ALL, true, 1, 10)),
+                List.of(new EngineInput.EmployeeDef(1, "Weekly", 1,
+                        EngineInput.WeeklyOffRule.ONE_PER_ISO_WEEK, 1,
+                        Set.of(DayOfWeek.SATURDAY), true)),
+                List.of(assignment(1, 1)),
+                List.of(), List.of(), List.of(), List.of(),
+                EngineInput.ScoringWeights.defaults(), 31L);
+
+        RosterPlan plan = new RosterGenerator().generate(input);
+        Map<LocalDate, DayStatus> byDay = new HashMap<>();
+        for (RosterPlan.Cell cell : plan.cells()) {
+            byDay.put(cell.day(), cell.status());
+        }
+
+        // Fully inside March, so the ISO-week rule has no boundary excuse.
+        for (LocalDate weekStart = LocalDate.of(2026, 3, 2);
+                !weekStart.isAfter(LocalDate.of(2026, 3, 23));
+                weekStart = weekStart.plusWeeks(1)) {
+            boolean hasOff = false;
+            for (int offset = 0; offset < 7; offset++) {
+                DayStatus status = byDay.get(weekStart.plusDays(offset));
+                if (status == DayStatus.WEEKLY_OFF || status == DayStatus.CLOSED) {
+                    hasOff = true;
+                }
+            }
+            assertThat(hasOff)
+                    .as("ISO week starting %s contains a rest day", weekStart)
+                    .isTrue();
+        }
+        assertThat(plan.score().consecutive()).isZero();
+        assertThat(plan.score().restGap()).isZero();
+    }
+
+    @Test
+    void localSearchKeepsEveryCellLegalAcrossSeeds() {
+        for (long seed : new long[] {2L, 7L, 11L, 19L, 23L}) {
+            EngineInput input = new EngineInput(
+                    MARCH_2026,
+                    aurelia(List.of()).brandProcesses(),
+                    aurelia(List.of()).employees(),
+                    aurelia(List.of()).assignments(),
+                    List.of(),
+                    aurelia(List.of()).holidays(),
+                    List.of(), List.of(),
+                    EngineInput.ScoringWeights.defaults(), seed);
+            RosterPlan plan = new RosterGenerator().generate(input);
+
+            assertThat(plan.score().consecutive())
+                    .as("seed %s keeps the six-day rest rule", seed)
+                    .isZero();
+            assertThat(plan.score().restGap())
+                    .as("seed %s gives every person their off entitlement", seed)
+                    .isZero();
+            assertThat(plan.cells())
+                    .allMatch(c -> (c.status() == DayStatus.WORKING) == (c.brandProcessId() != null));
+            assertThat(plan.cells())
+                    .filteredOn(c -> c.status() == DayStatus.WORKING)
+                    .allMatch(c -> c.brandProcessId() >= 1 && c.brandProcessId() <= 3);
+        }
+    }
+
     // ---------- fixtures ----------
+
+    private static EngineInput withCarry(EngineInput base, Map<Long, Integer> carry) {
+        return new EngineInput(
+                base.month(), base.brandProcesses(), base.employees(), base.assignments(),
+                base.leaves(), base.holidays(), base.overrides(), base.blocks(),
+                base.weights(), base.seed(), carry);
+    }
 
     /** Aurelia Skincare: one employee covering CS (365), ACC (all but holidays) and NDR (Mon-Sat). */
     private static EngineInput aurelia(List<EngineInput.LeaveDef> leaves) {

@@ -7,16 +7,14 @@ import java.util.Map;
 
 /**
  * Scores a candidate roster against the same weights the generator optimises, so
- * "why this roster?" can be answered by showing the seven components instead of a
- * single opaque number.
+ * "why this roster?" can be answered by showing the components instead of a single
+ * opaque number.
  *
- * Coverage is counted per process but credited per brand-day: a working brand covers
- * every open process of that brand the employee is assigned to, so one person on a
- * three-process brand removes three deficits, not one.
- *
- * Hard constraints (leave, blocks, one brand per employee per day) are enforced by
- * construction in RosterState, so they are not weighted here: an illegal roster can
- * never be built, rather than merely being expensive.
+ * Coverage is credited once, by {@link CoverageCounter}, using the brand-day rule. Off
+ * entitlement and preference misses come from {@link OffPolicy}; FLEXIBLE employees
+ * therefore no longer produce phantom preference conflicts. The feasibility checker is
+ * built once, not on every score call, which is what made 50,000 local-search
+ * iterations unusably slow.
  */
 public final class RosterScorer {
 
@@ -28,78 +26,60 @@ public final class RosterScorer {
             int restGap,
             int preferenceMiss,
             int weekendImbalance,
-            int offSpread) {
+            int offSpread,
+            int offConcentration) {
     }
 
     private final EngineInput input;
     private final DemandGrid grid;
     private final FeasibilityChecker checker;
+    private final OffPolicy policy;
+    private final AvailabilityIndex availability;
 
     public RosterScorer(EngineInput input, DemandGrid grid) {
         this.input = input;
         this.grid = grid;
         this.checker = new FeasibilityChecker(input, grid);
+        this.policy = new OffPolicy(input, grid);
+        this.availability = new AvailabilityIndex(input, grid.days());
     }
 
     public Score score(RosterState state) {
-        List<EngineInput.BrandProcessDef> bps = grid.brandProcesses();
-        Map<Long, Integer> bpIndex = new HashMap<>();
-        for (int i = 0; i < bps.size(); i++) {
-            bpIndex.put(bps.get(i).id(), i);
-        }
-
-        int[][] covered = new int[bps.size()][state.dayCount()];
+        List<RosterPlan.Cell> cells = state.toCells();
+        Map<Long, Map<LocalDate, Integer>> covered = CoverageCounter.count(input, grid, cells);
         int[] weekend = new int[state.employeeCount()];
         int[] offs = new int[state.employeeCount()];
-        int[] longestRun = new int[state.employeeCount()];
-        int[] extraRun = new int[state.employeeCount()];
         int[] prefMiss = new int[state.employeeCount()];
+        int[] companyOffByDay = new int[state.dayCount()];
 
         for (int e = 0; e < state.employeeCount(); e++) {
-            long employeeId = state.employeeId(e);
-            int run = 0;
+            EngineInput.EmployeeDef employee = state.employee(e);
             for (int d = 0; d < state.dayCount(); d++) {
-                long brandId = state.brandAt(e, d);
                 LocalDate day = state.day(d);
-                if (brandId != 0) {
-                    for (long bp : grid.openAssignedProcesses(employeeId, brandId, day)) {
-                        Integer idx = bpIndex.get(bp);
-                        if (idx != null) {
-                            covered[idx][d]++;
-                        }
-                    }
+                if (state.brandAt(e, d) != 0) {
                     if (RosterState.isWeekend(day)) {
                         weekend[e]++;
                     }
-                    run++;
-                    longestRun[e] = Math.max(longestRun[e], run);
-                } else {
-                    if (run > 6) {
-                        extraRun[e] += run - 6;
-                    }
-                    run = 0;
-                    if (state.isWeeklyOff(e, d) && !state.isBlocked(e, d)) {
-                        offs[e]++;
-                        if (!state.employee(e).preferredOffDays().contains(day.getDayOfWeek())) {
-                            prefMiss[e]++;
-                        }
+                } else if (state.isWeeklyOff(e, d) && !state.isBlocked(e, d)) {
+                    offs[e]++;
+                    companyOffByDay[d]++;
+                    if (policy.countsPreferenceMiss(employee, day)) {
+                        prefMiss[e]++;
                     }
                 }
-            }
-            if (run > 6) {
-                extraRun[e] += run - 6;
             }
         }
 
         int uncovered = 0;
         int underMin = 0;
-        for (int i = 0; i < bps.size(); i++) {
-            for (int d = 0; d < state.dayCount(); d++) {
-                int required = grid.required(bps.get(i).id(), state.day(d));
+        for (EngineInput.BrandProcessDef bp : input.brandProcesses()) {
+            for (LocalDate day : grid.days()) {
+                int required = grid.required(bp.id(), day);
                 if (required == 0) {
                     continue;
                 }
-                int deficit = required - covered[i][d];
+                int have = CoverageCounter.covered(covered, bp.id(), day);
+                int deficit = required - have;
                 if (deficit > 0) {
                     uncovered += deficit;
                     underMin++;
@@ -112,12 +92,13 @@ public final class RosterScorer {
         int preferenceMiss = 0;
         int offSpread = 0;
         for (int e = 0; e < state.employeeCount(); e++) {
-            if (longestRun[e] > 6) {
+            int longest = state.longestRun(e);
+            if (longest > RestRules.MAX_CONSECUTIVE_DAYS) {
                 consecutive++;
             }
-            restGap += extraRun[e];
+            restGap += Math.max(0, longest - RestRules.MAX_CONSECUTIVE_DAYS);
             preferenceMiss += prefMiss[e];
-            int target = checker.forcedOffs(state.employee(e), state.days());
+            int target = policy.requiredOffs(state.employee(e), availability);
             offSpread += Math.abs(offs[e] - target);
         }
 
@@ -129,6 +110,14 @@ public final class RosterScorer {
         }
         int weekendImbalance = state.employeeCount() == 0 ? 0 : maxWeekend - minWeekend;
 
+        int companyLimit = input.offCaps().companyLimit(state.employeeCount());
+        int offConcentration = 0;
+        for (int count : companyOffByDay) {
+            if (count > companyLimit) {
+                offConcentration += count - companyLimit;
+            }
+        }
+
         EngineInput.ScoringWeights w = input.weights();
         long total = (long) w.uncovered() * uncovered
                 + (long) w.underMin() * underMin
@@ -136,9 +125,10 @@ public final class RosterScorer {
                 + (long) w.restGap() * restGap
                 + (long) w.preferenceMiss() * preferenceMiss
                 + (long) w.weekendImbalance() * weekendImbalance
-                + (long) w.offSpread() * offSpread;
+                + (long) w.offSpread() * offSpread
+                + (long) w.offConcentration() * offConcentration;
 
         return new Score(total, uncovered, underMin, consecutive, restGap,
-                preferenceMiss, weekendImbalance, offSpread);
+                preferenceMiss, weekendImbalance, offSpread, offConcentration);
     }
 }

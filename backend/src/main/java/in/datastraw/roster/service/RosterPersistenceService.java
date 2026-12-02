@@ -1,6 +1,7 @@
 package in.datastraw.roster.service;
 
 import in.datastraw.roster.domain.Roster;
+import in.datastraw.roster.engine.CoverageCounter;
 import in.datastraw.roster.engine.DayStatus;
 import in.datastraw.roster.engine.DemandGrid;
 import in.datastraw.roster.engine.EngineInput;
@@ -32,8 +33,9 @@ public class RosterPersistenceService {
 
     private static final String DAY_SQL = """
             INSERT INTO roster_day
-                (roster_id, employee_id, day, status, brand_id, brand_process_id, is_manual, note)
-            VALUES (?, ?, ?, ?, ?, ?, FALSE, NULL)
+                (roster_id, employee_id, day, status, brand_id, brand_process_id, is_manual,
+                 note, is_relief, relief_reason, is_locked)
+            VALUES (?, ?, ?, ?, ?, ?, FALSE, NULL, ?, ?, FALSE)
             """;
 
     private static final String COVERAGE_SQL = """
@@ -49,8 +51,17 @@ public class RosterPersistenceService {
         this.jdbc = jdbc;
     }
 
-    @Transactional
     public PersistedRoster persist(EngineInput input, RosterPlan plan) {
+        return persist(input, plan, null);
+    }
+
+    /**
+     * Persists a plan, optionally recording the version it repairs. A repair writes a new
+     * draft like any regeneration; repair_of_id is what lets the diff view say which
+     * version the manager actually started from.
+     */
+    @Transactional
+    public PersistedRoster persist(EngineInput input, RosterPlan plan, Long repairOfId) {
         String month = plan.month().toString();
         int version = rosters.maxVersion(month) + 1;
         String configHash = ConfigHasher.hash(input);
@@ -65,6 +76,10 @@ public class RosterPersistenceService {
                 plan.feasibility().gapLowerBound()));
         long rosterId = roster.getId();
 
+        if (repairOfId != null) {
+            jdbc.update("update roster set repair_of_id = ? where id = ?", repairOfId, rosterId);
+        }
+
         Map<Long, Long> brandByBrandProcess = new HashMap<>();
         for (EngineInput.BrandProcessDef bp : input.brandProcesses()) {
             brandByBrandProcess.put(bp.id(), bp.brandId());
@@ -72,7 +87,7 @@ public class RosterPersistenceService {
 
         List<Object[]> dayRows = new ArrayList<>(plan.cells().size());
         DemandGrid grid = new DemandGrid(input);
-        Map<Long, Map<LocalDate, Integer>> covered = new HashMap<>();
+        Map<Long, Map<LocalDate, Integer>> covered = CoverageCounter.count(input, grid, plan.cells());
         for (RosterPlan.Cell cell : plan.cells()) {
             Long brandId = null;
             Long brandProcessId = null;
@@ -84,10 +99,6 @@ public class RosterPersistenceService {
                                     + " which is not in the engine input");
                 }
                 brandProcessId = cell.brandProcessId();
-                for (long bp : grid.openAssignedProcesses(cell.employeeId(), brandId, cell.day())) {
-                    covered.computeIfAbsent(bp, k -> new HashMap<>())
-                            .merge(cell.day(), 1, Integer::sum);
-                }
             }
             dayRows.add(new Object[] {
                     rosterId,
@@ -95,7 +106,9 @@ public class RosterPersistenceService {
                     Date.valueOf(cell.day()),
                     cell.status().name(),
                     brandId,
-                    brandProcessId
+                    brandProcessId,
+                    cell.relief(),
+                    cell.relief() ? "Qualified relief cover" : null
             });
         }
         jdbc.batchUpdate(DAY_SQL, dayRows);

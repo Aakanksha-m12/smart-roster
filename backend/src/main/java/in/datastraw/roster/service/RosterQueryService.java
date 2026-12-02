@@ -92,7 +92,7 @@ public class RosterQueryService {
         List<CellRow> cells = days.stream()
                 .filter(day -> snapshot.visibleEmployeeIds().contains(day.getEmployeeId()))
                 .map(day -> new CellRow(day.getEmployeeId(), day.getDay(), day.getStatus(),
-                        day.getBrandProcessId()))
+                        day.getBrandProcessId(), day.getRelief(), day.getLocked(), day.getNote()))
                 .toList();
 
         Set<Long> rosteredEmployeeIds = days.stream()

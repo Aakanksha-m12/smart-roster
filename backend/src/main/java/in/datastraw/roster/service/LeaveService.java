@@ -14,25 +14,38 @@ import in.datastraw.roster.security.CurrentUserService;
 import in.datastraw.roster.security.ScopeGuard;
 import in.datastraw.roster.web.ApiException;
 import in.datastraw.roster.web.dto.LeaveDtos.EmployeeLeaveImpact;
+import in.datastraw.roster.web.dto.LeaveDtos.LeaveCreateRequest;
 import in.datastraw.roster.web.dto.LeaveDtos.LeaveDecisionRequest;
 import in.datastraw.roster.web.dto.LeaveDtos.LeaveDecisionResult;
 import in.datastraw.roster.web.dto.LeaveDtos.LeaveImpact;
+import in.datastraw.roster.web.dto.LeaveDtos.LeavePreview;
 import in.datastraw.roster.web.dto.LeaveDtos.LeaveRow;
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Leave is the clearest example of the "change handling" requirement: approving a
@@ -42,7 +55,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class LeaveService {
 
+    private static final Logger log = LoggerFactory.getLogger(LeaveService.class);
+
     private static final Set<String> DECISIONS = Set.of("APPROVED", "REJECTED");
+    private static final Set<String> LEAVE_TYPES = Set.of("ANNUAL", "SICK", "UNPAID", "COMP_OFF");
+    private static final int MAX_REQUEST_DAYS = 90;
 
     private final LeaveRequestRepository leaves;
     private final EmployeeRepository employees;
@@ -52,10 +69,12 @@ public class LeaveService {
     private final CurrentUserService currentUsers;
     private final JdbcTemplate jdbc;
     private final AuditService audit;
+    private final RosterRepairService repairs;
 
     public LeaveService(LeaveRequestRepository leaves, EmployeeRepository employees,
             PodRepository pods, RosterRepository rosters, ScopeGuard scopeGuard,
-            CurrentUserService currentUsers, JdbcTemplate jdbc, AuditService audit) {
+            CurrentUserService currentUsers, JdbcTemplate jdbc, AuditService audit,
+            RosterRepairService repairs) {
         this.leaves = leaves;
         this.employees = employees;
         this.pods = pods;
@@ -64,6 +83,7 @@ public class LeaveService {
         this.currentUsers = currentUsers;
         this.jdbc = jdbc;
         this.audit = audit;
+        this.repairs = repairs;
     }
 
     @Transactional(readOnly = true)
@@ -138,6 +158,188 @@ public class LeaveService {
         return new LeaveImpact(month.toString(), approvedPersonDays, pendingPersonDays, impacts);
     }
 
+    /**
+     * Creates a PENDING request. An employee may only request their own leave; a pod
+     * lead or administrator may request it for somebody in their scope.
+     */
+    @Transactional
+    public LeaveRow create(LeaveCreateRequest request) {
+        CurrentUser user = currentUsers.require();
+        Employee employee = resolveEmployee(user, request.employeeId());
+        String type = request.leaveType().trim().toUpperCase(Locale.ROOT);
+        if (!LEAVE_TYPES.contains(type)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "Leave type must be one of " + LEAVE_TYPES);
+        }
+        LocalDate from = request.fromDate();
+        LocalDate to = request.toDate();
+        if (to.isBefore(from)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "The end date cannot be before the start date");
+        }
+        if (ChronoUnit.DAYS.between(from, to) + 1 > MAX_REQUEST_DAYS) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "A single request cannot exceed " + MAX_REQUEST_DAYS + " days");
+        }
+        Integer overlap = jdbc.queryForObject("""
+                select count(*) from leave_request
+                where employee_id = ? and status in ('PENDING', 'APPROVED')
+                  and from_date <= ? and to_date >= ?
+                """, Integer.class, employee.getId(), to, from);
+        if (overlap != null && overlap > 0) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                    employee.getFullName()
+                            + " already has a pending or approved request overlapping these dates");
+        }
+
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            PreparedStatement statement = connection.prepareStatement("""
+                    insert into leave_request
+                        (employee_id, leave_type, from_date, to_date, reason, status)
+                    values (?, ?, ?, ?, ?, 'PENDING')
+                    """, Statement.RETURN_GENERATED_KEYS);
+            statement.setLong(1, employee.getId());
+            statement.setString(2, type);
+            statement.setObject(3, from);
+            statement.setObject(4, to);
+            statement.setString(5, blankToNull(request.reason()));
+            return statement;
+        }, keys);
+        Number key = keys.getKey();
+        if (key == null) {
+            throw new ApiException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "The request was saved but its id could not be read");
+        }
+        long id = key.longValue();
+
+        audit.record("LEAVE_REQUESTED", "leave_request", id, Map.of(
+                "employeeId", employee.getId(),
+                "type", type,
+                "from", from.toString(),
+                "to", to.toString()));
+
+        LeaveRequest saved = leaves.findById(id).orElseThrow();
+        Map<Long, Pod> podById = pods.findAllByOrderByIdAsc().stream()
+                .collect(Collectors.toMap(Pod::getId, pod -> pod));
+        return toRow(saved, employee, podById);
+    }
+
+    /**
+     * Computes the impact of a proposed request without saving it. This is what lets the
+     * UI say "this removes 3 rostered days, 2 of which are already at minimum coverage"
+     * before a manager commits.
+     */
+    @Transactional(readOnly = true)
+    public LeavePreview preview(LeaveCreateRequest request) {
+        CurrentUser user = currentUsers.require();
+        Employee employee = resolveEmployee(user, request.employeeId());
+        LocalDate from = request.fromDate();
+        LocalDate to = request.toDate();
+        if (to.isBefore(from)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST,
+                    "The end date cannot be before the start date");
+        }
+
+        int calendarDays = (int) ChronoUnit.DAYS.between(from, to) + 1;
+        int weekdays = 0;
+        for (LocalDate day = from; !day.isAfter(to); day = day.plusDays(1)) {
+            DayOfWeek dow = day.getDayOfWeek();
+            if (dow != DayOfWeek.SATURDAY && dow != DayOfWeek.SUNDAY) {
+                weekdays++;
+            }
+        }
+        List<String> months = monthsBetween(from, to).stream()
+                .map(YearMonth::toString)
+                .toList();
+
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                select rd.roster_id as rosterId,
+                       rd.day as day,
+                       rd.brand_process_id as brandProcessId,
+                       rd.status as status,
+                       r.status as rosterStatus,
+                       b.code as brandCode,
+                       p.code as processCode
+                from roster_day rd
+                join roster r on r.id = rd.roster_id
+                left join brand_process bp on bp.id = rd.brand_process_id
+                left join brand b on b.id = bp.brand_id
+                left join process p on p.id = bp.process_id
+                where rd.employee_id = ? and rd.day between ? and ?
+                """, employee.getId(), from, to);
+
+        int scheduledWorkingDays = 0;
+        int coverageAtRisk = 0;
+        boolean rosterExists = !rows.isEmpty();
+        boolean publishedOverlap = false;
+        Set<String> affected = new LinkedHashSet<>();
+        for (Map<String, Object> row : rows) {
+            if ("PUBLISHED".equals(row.get("rosterStatus"))) {
+                publishedOverlap = true;
+            }
+            if (!"WORKING".equals(row.get("status"))) {
+                continue;
+            }
+            scheduledWorkingDays++;
+            Long brandProcessId = asLong(row.get("brandProcessId"));
+            if (brandProcessId == null) {
+                continue;
+            }
+            String brandCode = (String) row.get("brandCode");
+            String processCode = (String) row.get("processCode");
+            affected.add((brandCode == null ? "Brand" : brandCode) + "/"
+                    + (processCode == null ? "Process" : processCode));
+            Long rosterId = asLong(row.get("rosterId"));
+            LocalDate day = asDate(row.get("day"));
+            Integer covered = jdbc.queryForObject("""
+                    select covered from roster_coverage
+                    where roster_id = ? and brand_process_id = ? and day = ?
+                    """, Integer.class, rosterId, brandProcessId, day);
+            Integer required = jdbc.queryForObject("""
+                    select required_headcount from roster_coverage
+                    where roster_id = ? and brand_process_id = ? and day = ?
+                    """, Integer.class, rosterId, brandProcessId, day);
+            if (covered != null && required != null && covered <= required) {
+                coverageAtRisk++;
+            }
+        }
+
+        List<String> warnings = new ArrayList<>();
+        if (months.size() > 1) {
+            warnings.add("The range spans " + months.size() + " months: " + String.join(", ", months));
+        }
+        if (weekdays == 0) {
+            warnings.add("The range contains only weekend days.");
+        }
+        if (rosterExists && scheduledWorkingDays > 0) {
+            warnings.add(scheduledWorkingDays
+                    + " rostered working day(s) fall in this range.");
+        }
+        if (coverageAtRisk > 0) {
+            warnings.add(coverageAtRisk
+                    + " of those day(s) are already at or below required coverage.");
+        }
+        if (publishedOverlap) {
+            warnings.add("A published roster overlaps this range; approving will need a new version.");
+        }
+
+        return new LeavePreview(
+                employee.getId(),
+                from,
+                to,
+                calendarDays,
+                weekdays,
+                months,
+                scheduledWorkingDays,
+                coverageAtRisk,
+                List.copyOf(affected),
+                rosterExists,
+                publishedOverlap,
+                publishedOverlap || (rosterExists && scheduledWorkingDays > 0),
+                warnings);
+    }
+
     @Transactional
     public LeaveDecisionResult decide(long id, LeaveDecisionRequest request) {
         CurrentUser user = currentUsers.require();
@@ -182,7 +384,38 @@ public class LeaveService {
                 .collect(Collectors.toMap(Pod::getId, pod -> pod));
         boolean regenerationRecommended = "APPROVED".equals(status)
                 && rosterExistsFor(leave);
+        if (regenerationRecommended) {
+            scheduleRepairAfterCommit(leave, id);
+        }
         return new LeaveDecisionResult(toRow(reloaded, employee, podById), regenerationRecommended);
+    }
+
+    /**
+     * Approving leave against a published roster must produce a repaired version, not
+     * just a warning. The repair runs after the decision commits, so a failure to repair
+     * can never roll the approval back; it is logged and the manager can retry the repair
+     * endpoint. The repair diff carries the validator's relief suggestions, which is how
+     * the person's shifts are offered to qualified backups.
+     */
+    private void scheduleRepairAfterCommit(LeaveRequest leave, long leaveId) {
+        List<YearMonth> months = monthsBetween(leave.getFromDate(), leave.getToDate());
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                for (YearMonth month : months) {
+                    try {
+                        repairs.repairPublished(month,
+                                "Leave request " + leaveId + " approved");
+                    } catch (RuntimeException e) {
+                        log.warn("Could not repair the published {} roster after leave {}: {}",
+                                month, leaveId, e.getMessage());
+                    }
+                }
+            }
+        });
     }
 
     private boolean overlapsPublishedRoster(LeaveRequest leave) {
@@ -255,5 +488,50 @@ public class LeaveService {
     /** Kept for the UI: the same employee may have several requests in one month. */
     public static boolean sameEmployee(LeaveRequest leave, Long employeeId) {
         return Objects.equals(leave.getEmployeeId(), employeeId);
+    }
+
+    private Employee resolveEmployee(CurrentUser user, Long requestedEmployeeId) {
+        Long target = requestedEmployeeId;
+        if (user.isEmployee()) {
+            if (user.employeeId() == null) {
+                throw new ApiException(HttpStatus.FORBIDDEN,
+                        "This account is not linked to an employee record");
+            }
+            if (target != null && !Objects.equals(target, user.employeeId())) {
+                throw new ApiException(HttpStatus.FORBIDDEN,
+                        "You can only request leave for yourself");
+            }
+            target = user.employeeId();
+        }
+        if (target == null) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "An employeeId is required");
+        }
+        final Long resolved = target;
+        Employee employee = employees.findById(resolved)
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                        "Employee " + resolved + " does not exist"));
+        if (!scopeGuard.canSeeEmployee(employee)) {
+            throw new ApiException(HttpStatus.FORBIDDEN,
+                    "That employee is outside your scope");
+        }
+        return employee;
+    }
+
+    private static Long asLong(Object value) {
+        return value == null ? null : ((Number) value).longValue();
+    }
+
+    private static LocalDate asDate(Object value) {
+        if (value instanceof LocalDate day) {
+            return day;
+        }
+        if (value instanceof java.sql.Date day) {
+            return day.toLocalDate();
+        }
+        return LocalDate.parse(String.valueOf(value));
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 }

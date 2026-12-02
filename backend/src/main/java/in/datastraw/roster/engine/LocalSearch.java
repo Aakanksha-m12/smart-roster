@@ -8,15 +8,17 @@ import java.util.Map;
 import java.util.Random;
 
 /**
- * Phase 3. Seeded, iteration-capped local search over three moves:
+ * Phase 3. Seeded, iteration-capped local search over four moves:
  *
  *   M1 swap    - two employees exchange brands on the same day
- *   M2 off     - an off day moves to a different day for the same employee
- *   M3 steal   - an employee moves to a brand that is short that day
+ *   M2 move    - one employee swaps an off day with one of their own working days
+ *   M3 off-swap- two employees exchange their off days
+ *   M4 steal   - an employee moves to a brand that is short that day
  *
- * Every accepted state must still obey the rest rule: a move that would create a run of
- * seven working days is discarded before scoring. Coverage is measured per brand-day, so
- * M3 targets brands with an actual deficit rather than a process that happens to be low.
+ * Every accepted state still obeys the rest rule, keeps the ISO-week entitlement from
+ * getting worse, and never increases the number of offs over the daily cap. Coverage is
+ * measured per brand-day through the shared counter, so a move that only shuffles rows
+ * does not look like an improvement.
  *
  * The seed and the iteration cap are the whole determinism story: same input and same
  * seed produce the same roster, byte for byte, because the only randomness is this
@@ -24,41 +26,59 @@ import java.util.Random;
  */
 public final class LocalSearch {
 
-    private static final int MAX_CONSECUTIVE = 6;
-
     private final EngineInput input;
     private final DemandGrid grid;
     private final RosterScorer scorer;
+    private final AssignmentIndex assignments;
+    private final OffPolicy policy;
+    private final AvailabilityIndex availability;
     private final Random random;
     private final int iterations;
 
-    public LocalSearch(EngineInput input, DemandGrid grid, RosterScorer scorer, long seed, int iterations) {
+    public LocalSearch(EngineInput input, DemandGrid grid, RosterScorer scorer, long seed,
+            int iterations) {
         this.input = input;
         this.grid = grid;
         this.scorer = scorer;
+        this.assignments = new AssignmentIndex(input);
+        this.policy = new OffPolicy(input, grid);
+        this.availability = new AvailabilityIndex(input, grid.days());
         this.random = new Random(seed);
         this.iterations = iterations;
     }
 
     public void improve(RosterState state) {
-        if (state.employeeCount() == 0 || state.dayCount() == 0) {
+        if (state.employeeCount() == 0 || state.dayCount() == 0 || iterations <= 0) {
             return;
         }
         RosterScorer.Score current = scorer.score(state);
+        int currentIsoMiss = isoMissing(state);
+        int currentCapExcess = capExcess(state);
         for (int i = 0; i < iterations; i++) {
             RosterState candidate = state.copy();
-            boolean changed = switch (random.nextInt(3)) {
+            boolean changed = switch (random.nextInt(4)) {
                 case 0 -> swapBrands(candidate);
                 case 1 -> moveOff(candidate);
+                case 2 -> swapOffs(candidate);
                 default -> stealSlot(candidate);
             };
             if (!changed || !respectsRest(candidate)) {
+                continue;
+            }
+            int candidateIsoMiss = isoMissing(candidate);
+            if (candidateIsoMiss > currentIsoMiss) {
+                continue;
+            }
+            int candidateCapExcess = capExcess(candidate);
+            if (candidateCapExcess > currentCapExcess) {
                 continue;
             }
             RosterScorer.Score next = scorer.score(candidate);
             if (next.total() < current.total()) {
                 state.replaceWith(candidate);
                 current = next;
+                currentIsoMiss = candidateIsoMiss;
+                currentCapExcess = candidateCapExcess;
             }
         }
     }
@@ -85,33 +105,63 @@ public final class LocalSearch {
         return true;
     }
 
-    /** M2: move an off day to another free day, keeping the off count constant. */
+    /**
+     * M2: move an existing off to a working day of the same employee. The brand follows
+     * the person, so the off count and the number of covered days both stay constant.
+     */
     private boolean moveOff(RosterState state) {
         int e = random.nextInt(state.employeeCount());
-        int working = random.nextInt(state.dayCount());
-        int free = random.nextInt(state.dayCount());
-        if (working == free) {
+        int off = -1;
+        for (int attempt = 0; attempt < 8 && off < 0; attempt++) {
+            int d = random.nextInt(state.dayCount());
+            if (state.isWeeklyOff(e, d) && !state.isBlocked(e, d)) {
+                off = d;
+            }
+        }
+        if (off < 0) {
             return false;
         }
-        long brand = state.brandAt(e, working);
-        if (brand == 0 || state.isBlocked(e, working)) {
+        int target = random.nextInt(state.dayCount());
+        long brand = state.brandAt(e, target);
+        if (target == off || brand == 0 || state.isBlocked(e, target)) {
             return false;
         }
-        if (!state.isAvailable(e, free)) {
+        if (!state.canServeBrand(e, brand, state.day(off))) {
             return false;
         }
-        LocalDate freeDay = state.day(free);
-        if (!state.canServeBrand(e, brand, freeDay)) {
-            return false;
-        }
-        state.setBrand(e, working, 0);
-        state.setWeeklyOff(e, working, true);
-        state.setWeeklyOff(e, free, false);
-        state.setBrand(e, free, brand);
+        state.setWeeklyOff(e, off, false);
+        state.setWeeklyOff(e, target, true);
+        state.setBrand(e, off, brand);
+        state.setBrand(e, target, 0);
         return true;
     }
 
-    /** M3: move an employee from a covered brand to one that is short that day. */
+    /** M3: two employees exchange their off days, keeping every off count constant. */
+    private boolean swapOffs(RosterState state) {
+        int e1 = random.nextInt(state.employeeCount());
+        int e2 = random.nextInt(state.employeeCount());
+        if (e1 == e2) {
+            return false;
+        }
+        int d1 = random.nextInt(state.dayCount());
+        int d2 = random.nextInt(state.dayCount());
+        if (d1 == d2 || !state.isWeeklyOff(e1, d1) || !state.isWeeklyOff(e2, d2)) {
+            return false;
+        }
+        if (state.isBlocked(e1, d2) || state.isBlocked(e2, d1)) {
+            return false;
+        }
+        if (!state.isAvailable(e1, d2) || !state.isAvailable(e2, d1)) {
+            return false;
+        }
+        state.setWeeklyOff(e1, d1, false);
+        state.setWeeklyOff(e2, d2, false);
+        state.setWeeklyOff(e1, d2, true);
+        state.setWeeklyOff(e2, d1, true);
+        return true;
+    }
+
+    /** M4: move an employee from a covered brand to one that is short that day. */
     private boolean stealSlot(RosterState state) {
         int d = random.nextInt(state.dayCount());
         LocalDate day = state.day(d);
@@ -158,10 +208,47 @@ public final class LocalSearch {
 
     private boolean respectsRest(RosterState state) {
         for (int e = 0; e < state.employeeCount(); e++) {
-            if (state.longestRun(e) > MAX_CONSECUTIVE) {
+            if (state.longestRun(e) > RestRules.MAX_CONSECUTIVE_DAYS) {
                 return false;
             }
         }
         return true;
+    }
+
+    private int isoMissing(RosterState state) {
+        int missing = 0;
+        for (int e = 0; e < state.employeeCount(); e++) {
+            EngineInput.EmployeeDef employee = state.employee(e);
+            if (employee.rule() != EngineInput.WeeklyOffRule.ONE_PER_ISO_WEEK) {
+                continue;
+            }
+            Map<String, Integer> byWeek = new HashMap<>();
+            for (int d = 0; d < state.dayCount(); d++) {
+                if (state.isWeeklyOff(e, d) && !state.isBlocked(e, d)) {
+                    byWeek.merge(RestRules.isoWeekKey(state.day(d)), 1, Integer::sum);
+                }
+            }
+            for (OffPolicy.WeekRequirement week : policy.requirements(employee, availability, byWeek)) {
+                missing += week.missing();
+            }
+        }
+        return missing;
+    }
+
+    private int capExcess(RosterState state) {
+        int limit = input.offCaps().companyLimit(state.employeeCount());
+        int[] byDay = new int[state.dayCount()];
+        for (int e = 0; e < state.employeeCount(); e++) {
+            for (int d = 0; d < state.dayCount(); d++) {
+                if (state.isWeeklyOff(e, d) && !state.isBlocked(e, d)) {
+                    byDay[d]++;
+                }
+            }
+        }
+        int excess = 0;
+        for (int count : byDay) {
+            excess += Math.max(0, count - limit);
+        }
+        return excess;
     }
 }

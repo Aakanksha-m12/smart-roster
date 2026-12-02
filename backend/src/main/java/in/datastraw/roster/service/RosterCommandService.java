@@ -5,8 +5,10 @@ import in.datastraw.roster.domain.Employee;
 import in.datastraw.roster.domain.Roster;
 import in.datastraw.roster.domain.RosterCoverage;
 import in.datastraw.roster.domain.RosterDay;
+import in.datastraw.roster.engine.DayStatus;
 import in.datastraw.roster.engine.DemandGrid;
 import in.datastraw.roster.engine.EngineInput;
+import in.datastraw.roster.engine.RestRules;
 import in.datastraw.roster.repository.BrandProcessRepository;
 import in.datastraw.roster.repository.EmployeeRepository;
 import in.datastraw.roster.repository.RosterCoverageRepository;
@@ -32,11 +34,11 @@ import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -59,6 +61,10 @@ public class RosterCommandService {
     private static final Set<String> EDITABLE_STATUSES = Set.of(
             "WORKING", "WEEKLY_OFF");
 
+    /** Statuses owned by another record and never overwritten by a roster edit. */
+    private static final Set<String> PROTECTED_DAY_STATUSES = Set.of(
+            "LEAVE", "UNAVAILABLE", "COMP_OFF", "PUBLIC_HOLIDAY");
+
     /** Conflict types that describe a coverage shortfall rather than a broken rule. */
     private static final Set<String> COVERAGE_CONFLICT_TYPES = Set.of(
             "UNCOVERED_SLOT", "UNDER_MIN_HEADCOUNT");
@@ -78,6 +84,8 @@ public class RosterCommandService {
     private final JdbcTemplate jdbc;
     private final AuditService audit;
     private final EntityManager entityManager;
+    private final CoverageService coverageService;
+    private final CompOffService compOffService;
 
     public RosterCommandService(RosterPipelineService pipeline, RosterQueryService rosterQuery,
             ConflictService conflictService, RosterRepository rosters,
@@ -85,7 +93,8 @@ public class RosterCommandService {
             EmployeeRepository employees, BrandProcessRepository brandProcesses,
             MasterDataLookup lookup, CurrentUserService currentUsers, ScopeGuard scopeGuard,
             EngineInputAssembler assembler, JdbcTemplate jdbc, AuditService audit,
-            EntityManager entityManager) {
+            EntityManager entityManager, CoverageService coverageService,
+            CompOffService compOffService) {
         this.pipeline = pipeline;
         this.rosterQuery = rosterQuery;
         this.conflictService = conflictService;
@@ -101,6 +110,8 @@ public class RosterCommandService {
         this.jdbc = jdbc;
         this.audit = audit;
         this.entityManager = entityManager;
+        this.coverageService = coverageService;
+        this.compOffService = compOffService;
     }
 
     /**
@@ -115,9 +126,7 @@ public class RosterCommandService {
      */
     public GenerateResult generate(YearMonth month, Long requestedSeed) {
         CurrentUser user = currentUsers.require();
-        long seed = requestedSeed != null
-                ? requestedSeed
-                : ThreadLocalRandom.current().nextLong();
+        long seed = requestedSeed != null ? requestedSeed : deterministicSeed(month);
         long jobId = claimJob(month, user.id());
         try {
             PipelineResult result = pipeline.generateAndPersist(month, seed);
@@ -150,6 +159,16 @@ public class RosterCommandService {
             finishJob(jobId, "FAILED", e.getClass().getSimpleName());
             throw e;
         }
+    }
+
+    /**
+     * The default seed is derived from the month and the configuration, so the same
+     * master data produces the same roster on every machine and every retry. An explicit
+     * seed from a test or a debugging call still wins.
+     */
+    private long deterministicSeed(YearMonth month) {
+        EngineInput preview = assembler.assemble(month, 0L);
+        return ConfigHasher.seedFor(ConfigHasher.fingerprint(preview));
     }
 
     /** Claims the per-month generation lock, reaping a job that died mid-run. */
@@ -226,6 +245,28 @@ public class RosterCommandService {
                     employee.getFullName() + " is not an active employee");
         }
 
+        RosterDay existing = rosterDays
+                .findByRosterIdAndEmployeeIdAndDay(roster.getId(), employee.getId(), request.day())
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+                        "This employee does not have a cell on " + request.day()));
+
+        /*
+         * Leave, a block, a comp-off day and a public holiday belong to another record -
+         * the leave request, the availability block, the comp-off ledger, the holiday
+         * calendar. A roster edit may not quietly overwrite them; it would create a
+         * leave clash in the database and hide the real reason the person is away.
+         */
+        if (PROTECTED_DAY_STATUSES.contains(existing.getStatus())) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    employee.getFullName() + " is " + existing.getStatus() + " on "
+                            + request.day()
+                            + "; edit the leave, availability or comp-off record instead");
+        }
+        if (Boolean.TRUE.equals(existing.getLocked()) && !user.isAdmin()) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                    "This cell is locked after a manual edit; ask an administrator to unlock it");
+        }
+
         String status = request.status().toUpperCase(java.util.Locale.ROOT);
         if (!EDITABLE_STATUSES.contains(status)) {
             throw new ApiException(HttpStatus.BAD_REQUEST,
@@ -283,13 +324,30 @@ public class RosterCommandService {
                     "brandProcessId must be null when the status is " + status);
         }
 
-        RosterDay existing = rosterDays
-                .findByRosterIdAndEmployeeIdAndDay(roster.getId(), employee.getId(), request.day())
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
-                        "This employee does not have a cell on " + request.day()));
         Long previousBrandProcessId = "WORKING".equals(existing.getStatus())
                 ? existing.getBrandProcessId()
                 : null;
+        Long previousBrandId = "WORKING".equals(existing.getStatus())
+                ? existing.getBrandId()
+                : null;
+
+        /*
+         * Rest is a hard rule. Recompute the employee's run including the proposed cell
+         * before writing, so an edit cannot create a seventh consecutive working day even
+         * though the edit itself is only one row.
+         */
+        if ("WORKING".equals(status)) {
+            EngineInput input = assembler.assemble(month, roster.getSeed());
+            boolean[] working = workingRow(roster.getId(), employee.getId(), month);
+            working[request.day().getDayOfMonth() - 1] = true;
+            if (RestRules.longestRun(input.carryFor(employee.getId()), working)
+                    > RestRules.MAX_CONSECUTIVE_DAYS) {
+                throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                        employee.getFullName() + " would work more than "
+                                + RestRules.MAX_CONSECUTIVE_DAYS
+                                + " days in a row; move a weekly off first");
+            }
+        }
 
         int locked = jdbc.update("""
                 update roster
@@ -303,28 +361,22 @@ public class RosterCommandService {
 
         jdbc.update("""
                 update roster_day
-                set status = ?, brand_id = ?, brand_process_id = ?, is_manual = true, note = ?
+                set status = ?, brand_id = ?, brand_process_id = ?, is_manual = true, note = ?,
+                    is_relief = false, relief_reason = null,
+                    is_locked = true, locked_by = ?, locked_at = now(), lock_reason = 'Manual edit'
                 where roster_id = ? and employee_id = ? and day = ?
-                """, status, brandId, brandProcessId, request.note(),
+                """, status, brandId, brandProcessId, request.note(), user.id(),
                 roster.getId(), employee.getId(), request.day());
 
-        Set<Long> affected = new LinkedHashSet<>();
-        if (previousBrandProcessId != null) {
-            affected.add(previousBrandProcessId);
+        Set<Long> affectedBrands = new LinkedHashSet<>();
+        if (previousBrandId != null) {
+            affectedBrands.add(previousBrandId);
         }
-        if (brandProcessId != null) {
-            affected.add(brandProcessId);
+        if (brandId != null) {
+            affectedBrands.add(brandId);
         }
-        for (Long affectedBrandProcess : affected) {
-            Integer covered = jdbc.queryForObject("""
-                    select count(*) from roster_day
-                    where roster_id = ? and brand_process_id = ? and day = ? and status = 'WORKING'
-                    """, Integer.class, roster.getId(), affectedBrandProcess, request.day());
-            jdbc.update("""
-                    update roster_coverage
-                    set covered = ?
-                    where roster_id = ? and brand_process_id = ? and day = ?
-                    """, covered, roster.getId(), affectedBrandProcess, request.day());
+        if (!affectedBrands.isEmpty()) {
+            coverageService.recomputeDay(roster.getId(), request.day(), affectedBrands);
         }
 
         audit.record("ROSTER_CELL_EDITED", "roster", roster.getId(), Map.of(
@@ -350,10 +402,25 @@ public class RosterCommandService {
                 .toList();
 
         return new CellEditResult(
-                new CellRow(employee.getId(), request.day(), status, brandProcessId),
+                new CellRow(employee.getId(), request.day(), status, brandProcessId,
+                        false, true, request.note()),
                 summary,
                 request.rowVersion() + 1,
                 relevant);
+    }
+
+    /** Working days of one employee for the month, indexed by day-of-month - 1. */
+    private boolean[] workingRow(long rosterId, long employeeId, YearMonth month) {
+        boolean[] working = new boolean[month.lengthOfMonth()];
+        for (RosterDay row : rosterDays.findByRosterIdOrderByEmployeeIdAscDayAsc(rosterId)) {
+            if (row.getEmployeeId() != employeeId || !"WORKING".equals(row.getStatus())) {
+                continue;
+            }
+            if (YearMonth.from(row.getDay()).equals(month)) {
+                working[row.getDay().getDayOfMonth() - 1] = true;
+            }
+        }
+        return working;
     }
 
     /**
@@ -367,7 +434,8 @@ public class RosterCommandService {
      * so it is never silent.
      */
     @Transactional
-    public RosterSummary publish(YearMonth month, Integer version, boolean acknowledgeCoverageGaps) {
+    public RosterSummary publish(YearMonth month, Integer version, boolean acknowledgeCoverageGaps,
+            String reason) {
         CurrentUser user = currentUsers.require();
         Roster roster = rosterQuery.resolve(month, version);
         if (!"DRAFT".equals(roster.getStatus())) {
@@ -388,15 +456,16 @@ public class RosterCommandService {
         if (!integrityBlockers.isEmpty()) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "The roster breaks " + integrityBlockers.size()
-                            + " hard rule(s) - leave, double-booking or assignment - and cannot be "
-                            + "published",
+                            + " hard rule(s) - leave, rest, closed days, ISO-week rest or "
+                            + "assignment - and cannot be published",
                     report);
         }
-        if (coverageBlockers > 0 && !acknowledgeCoverageGaps) {
+        boolean writtenReason = reason != null && !reason.isBlank();
+        if (coverageBlockers > 0 && (!acknowledgeCoverageGaps || !writtenReason)) {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "The roster leaves " + coverageBlockers
-                            + " required slot(s) uncovered. Publish only if that shortfall is "
-                            + "accepted",
+                            + " required slot(s) uncovered. Acknowledging the gap requires a "
+                            + "written reason before it can be published",
                     report);
         }
 
@@ -415,10 +484,14 @@ public class RosterCommandService {
                 where roster_month = ? and id <> ? and status = 'PUBLISHED'
                 """, month.toString(), roster.getId());
 
+        int compOffCredits = compOffService.accrueOnPublish(roster.getId());
+
         audit.record("ROSTER_PUBLISHED", "roster", roster.getId(), Map.of(
                 "month", month.toString(),
                 "version", roster.getVersion(),
-                "acknowledgedCoverageGaps", coverageBlockers));
+                "acknowledgedCoverageGaps", coverageBlockers,
+                "reason", writtenReason ? reason : "none",
+                "compOffCredits", compOffCredits));
 
         /*
          * The status change is issued as SQL so the "where status = 'DRAFT'" guard is

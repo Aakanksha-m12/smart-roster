@@ -6,6 +6,7 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -72,8 +73,8 @@ class FeasibilityCheckerTest {
         FeasibilityChecker.Result r = check(withLeave);
 
         assertThat(gapOf(r, 1).gapLowerBound())
-                .as("three days of approved leave on top of four forced offs")
-                .isEqualTo(7);
+                .as("three days of approved leave on top of three forced offs")
+                .isEqualTo(6);
     }
 
     @Test
@@ -85,6 +86,24 @@ class FeasibilityCheckerTest {
         // 9 through 14 - six weeks - and the rule forces six offs instead of four.
         assertThat(isoWeeks.gapLowerBound()).isEqualTo(6);
         assertThat(isoWeeks.gapLowerBound()).isGreaterThan(rolling.gapLowerBound());
+    }
+
+    @Test
+    void aCarriedRunCrossingAWeekBoundaryCostsOneMoreOff() {
+        EngineInput base = aurelia(EngineInput.WeeklyOffRule.ROLLING_7, List.of());
+        EngineInput carried = new EngineInput(
+                base.month(), base.brandProcesses(), base.employees(), base.assignments(),
+                base.leaves(), base.holidays(), base.overrides(), base.blocks(),
+                base.weights(), base.seed(), Map.of(1L, 6));
+
+        FeasibilityChecker.Result withoutCarry = check(base);
+        FeasibilityChecker.Result withCarry = check(carried);
+
+        assertThat(gapOf(withCarry, 1).capacitySlots())
+                .as("six carried days push floor(31/7) = 4 offs up to floor(37/7) = 5")
+                .isEqualTo(gapOf(withoutCarry, 1).capacitySlots() - 1);
+        assertThat(gapOf(withCarry, 1).gapLowerBound())
+                .isEqualTo(gapOf(withoutCarry, 1).gapLowerBound() + 1);
     }
 
     @Test

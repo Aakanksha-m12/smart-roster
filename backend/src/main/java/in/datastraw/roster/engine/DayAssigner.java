@@ -21,7 +21,7 @@ import java.util.Set;
  */
 public final class DayAssigner {
 
-    private static final int MAX_CONSECUTIVE = 6;
+    private static final int MAX_CONSECUTIVE = RestRules.MAX_CONSECUTIVE_DAYS;
 
     private final EngineInput input;
     private final DemandGrid grid;

@@ -47,6 +47,24 @@ public class RosterDay {
     @Column(length = 255)
     private String note;
 
+    @Column(name = "is_relief", nullable = false)
+    private Boolean relief;
+
+    @Column(name = "relief_reason", length = 255)
+    private String reliefReason;
+
+    @Column(name = "is_locked", nullable = false)
+    private Boolean locked;
+
+    @Column(name = "locked_by")
+    private Long lockedBy;
+
+    @Column(name = "locked_at")
+    private java.time.LocalDateTime lockedAt;
+
+    @Column(name = "lock_reason", length = 255)
+    private String lockReason;
+
     protected RosterDay() {
     }
 
@@ -60,6 +78,8 @@ public class RosterDay {
         this.brandProcessId = brandProcessId;
         this.manual = false;
         this.note = note;
+        this.relief = false;
+        this.locked = false;
     }
 
     public Long getId() {
@@ -96,5 +116,29 @@ public class RosterDay {
 
     public String getNote() {
         return note;
+    }
+
+    public Boolean getRelief() {
+        return relief;
+    }
+
+    public String getReliefReason() {
+        return reliefReason;
+    }
+
+    public Boolean getLocked() {
+        return locked;
+    }
+
+    public Long getLockedBy() {
+        return lockedBy;
+    }
+
+    public java.time.LocalDateTime getLockedAt() {
+        return lockedAt;
+    }
+
+    public String getLockReason() {
+        return lockReason;
     }
 }
