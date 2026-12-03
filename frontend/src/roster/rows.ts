@@ -35,6 +35,7 @@ function employeeCell(
   cell: CellRow | undefined,
   brandProcesses: Map<number, BrandProcessRow>,
   clickable: boolean,
+  showBrandCode: boolean,
 ): GridCell {
   if (!cell) {
     return { text: '·', tone: 'empty', clickable }
@@ -48,8 +49,18 @@ function employeeCell(
       const label = brandProcess
         ? `${brandProcess.brandName ?? 'Brand'} / ${brandProcess.processName ?? 'Process'}`
         : 'Working'
+      const processCode = brandProcess?.processCode ?? 'W'
+      /*
+       * Relief and multi-brand people need the client in the cell: the same process code
+       * can belong to several brands, and "CS" alone does not say whose CS it is.
+       * Single-brand, non-relief cells stay compact.
+       */
+      const code =
+        (cell.relief || showBrandCode) && brandProcess?.brandCode
+          ? `${brandProcess.brandCode}·${processCode}`
+          : processCode
       return {
-        text: cell.relief ? `${brandProcess?.processCode ?? 'W'}*` : brandProcess?.processCode ?? 'W',
+        text: cell.relief ? `${code}*` : code,
         tone: cell.relief ? 'relief' : 'working',
         title: cell.relief
           ? `${label} (relief - not their assigned process)`
@@ -155,13 +166,30 @@ export function buildEmployeeRows(options: {
 
   const rows: GridRow[] = employees.map((employee) => {
     const clickable = canEdit(employee)
+    const brandCount = (employee.brands ?? '')
+      .split(',')
+      .map((brand) => brand.trim())
+      .filter(Boolean).length
+    const showBrandCode = brandCount > 1
     return {
       key: `employee-${employee.id}`,
       label: employee.fullName,
-      sublabel: [employee.code, employee.roleTitle].filter(Boolean).join(' · '),
+      sublabel: [
+        employee.code,
+        employee.roleTitle,
+        employee.podName,
+        employee.brands,
+      ]
+        .filter(Boolean)
+        .join(' · '),
       group: groupFor(employee),
       cells: view.days.map((day) =>
-        employeeCell(cells.get(`${employee.id}|${day}`), brandProcesses, clickable),
+        employeeCell(
+          cells.get(`${employee.id}|${day}`),
+          brandProcesses,
+          clickable,
+          showBrandCode,
+        ),
       ),
     }
   })

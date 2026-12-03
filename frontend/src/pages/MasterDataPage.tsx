@@ -283,6 +283,12 @@ export function MasterDataPage() {
             options: options.calendars,
             hint: 'Leave blank to keep the current calendar.',
           },
+          {
+            key: 'active',
+            label: 'Brand buys this process',
+            type: 'checkbox',
+            hint: 'Uncheck when the brand does not buy this process. Demand stops but assignments and history stay intact.',
+          },
         ]
       case 'weeklyOff':
         return [
@@ -647,6 +653,7 @@ export function MasterDataPage() {
                 <th scope="col">Min headcount</th>
                 <th scope="col">Priority</th>
                 <th scope="col">Calendar</th>
+                <th scope="col">Demand</th>
                 {canAdmin && <th scope="col">Actions</th>}
               </tr>
             </thead>
@@ -659,6 +666,13 @@ export function MasterDataPage() {
                   <td>{brandProcess.priority ?? 0}</td>
                   <td className="muted">
                     {brandProcess.calendarName ?? brandProcess.calendarCode ?? '—'}
+                  </td>
+                  <td>
+                    {brandProcess.active === false ? (
+                      <span className="chip warn">Not bought</span>
+                    ) : (
+                      <span className="chip status-published">Active</span>
+                    )}
                   </td>
                   {canAdmin && (
                     <td>
@@ -673,6 +687,7 @@ export function MasterDataPage() {
                             initial: {
                               minHeadcount: brandProcess.minHeadcount,
                               priority: brandProcess.priority,
+                              active: brandProcess.active !== false,
                             },
                           })
                         }

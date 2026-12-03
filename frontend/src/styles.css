@@ -1063,6 +1063,18 @@ button {
   font-size: 12px;
 }
 
+.temporary-password {
+  margin: 12px 0 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2, #f6f8fb);
+  font-size: 18px;
+  letter-spacing: 0.04em;
+  user-select: all;
+  word-break: break-all;
+}
+
 /* ---------- modal ---------- */
 
 .modal-backdrop {
@@ -1840,4 +1852,170 @@ button {
 .muted {
   color: var(--muted);
   font-size: 12px;
+}
+
+/* ---- plain-language help and search (added for first-time users) ---- */
+.help-panel {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+
+.help-panel summary {
+  cursor: pointer;
+  font-weight: 700;
+  color: var(--ink, #0f172a);
+}
+
+.help-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px 18px;
+  margin-top: 10px;
+}
+
+.help-grid p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.search-field input {
+  min-width: 210px;
+}
+
+.coverage-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.gap-breakdown {
+  margin-top: 14px;
+}
+
+.gap-breakdown h3 {
+  font-size: 13px;
+  margin: 0 0 6px;
+}
+
+.gap-breakdown .data-table {
+  font-size: 12px;
+}
+
+.foot-bad {
+  color: #b42318;
+  font-weight: 700;
+}
+
+/* ---------- Administrator landing summary ---------- */
+.dashboard-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.summary-card.good {
+  border-left-color: #0f7b5a;
+}
+
+.summary-card.warn {
+  border-left-color: #b7791f;
+}
+
+.summary-card.bad {
+  border-left-color: #b42318;
+}
+
+.summary-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.summary-value {
+  font-size: 30px;
+  line-height: 1.1;
+}
+
+.summary-detail {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.dashboard-split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 12px;
+}
+
+.dashboard-page .panel {
+  padding: 16px;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.panel-head h2 {
+  font-size: 14px;
+  margin: 0;
+}
+
+.panel-note {
+  margin: 8px 0 12px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.risk-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.risk-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: #fbfcfd;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.risk-list li span {
+  color: var(--muted);
 }

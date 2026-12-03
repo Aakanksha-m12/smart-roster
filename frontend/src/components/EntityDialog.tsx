@@ -3,7 +3,14 @@ import type { FormEvent } from 'react'
 import { errorMessage } from '../api/client'
 import { Modal } from './Modal'
 
-export type FieldType = 'text' | 'number' | 'date' | 'select' | 'checkbox' | 'textarea'
+export type FieldType =
+  | 'text'
+  | 'number'
+  | 'date'
+  | 'select'
+  | 'checkbox'
+  | 'textarea'
+  | 'password'
 
 export interface FieldDef {
   key: string

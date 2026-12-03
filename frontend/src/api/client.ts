@@ -1,4 +1,12 @@
 import type {
+  AccountRequest,
+  AccountResult,
+  AccountRow,
+  AccountUpdateRequest,
+  AvailabilityPreview,
+  AvailabilityRequest,
+  AvailabilityResult,
+  AvailabilityRow,
   CalendarImpact,
   CellEditRequest,
   CellEditResult,
@@ -366,6 +374,50 @@ export const api = {
     request<CompOffCredit>('/api/comp-off/credits', {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  availability: (month: string) =>
+    request<AvailabilityRow[]>(`/api/availability?month=${monthPath(month)}`),
+
+  previewAvailability: (body: AvailabilityRequest) =>
+    request<AvailabilityPreview>('/api/availability/preview', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  createAvailability: (body: AvailabilityRequest) =>
+    request<AvailabilityResult>('/api/availability', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateAvailability: (id: number, body: AvailabilityRequest) =>
+    request<AvailabilityResult>(`/api/availability/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteAvailability: (id: number) =>
+    request<void>(`/api/availability/${id}`, { method: 'DELETE' }),
+
+  accounts: () => request<AccountRow[]>('/api/accounts'),
+
+  createAccount: (body: AccountRequest) =>
+    request<AccountResult>('/api/accounts', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateAccount: (id: number, body: AccountUpdateRequest) =>
+    request<AccountRow>(`/api/accounts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  resetAccountPassword: (id: number, password?: string | null) =>
+    request<AccountResult>(`/api/accounts/${id}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ password: password?.trim() ? password.trim() : null }),
     }),
 }
 

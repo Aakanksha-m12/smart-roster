@@ -57,6 +57,8 @@ export interface EmployeeRow {
   podName?: string
   roleTitle?: string
   status: string
+  /** Brands this person can currently serve, ready to display in a row sublabel. */
+  brands?: string
   /** Only present when an administrator reads master data. */
   email?: string
   employmentType?: string
@@ -75,6 +77,8 @@ export interface BrandProcessRow {
   priority?: number
   calendarCode?: string
   calendarName?: string
+  /** False when the brand does not buy this process; no demand is created. */
+  active?: boolean
 }
 
 export interface CellRow {
@@ -460,4 +464,87 @@ export interface CalendarImpact {
   brandProcessIds: number[]
   publishedWorkingDays: number
   warnings: string[]
+}
+
+// ---------------------------------------------------------- availability
+
+export interface AvailabilityRow {
+  id: number
+  employeeId: number
+  employeeName?: string
+  podId?: number
+  podName?: string
+  fromDate: string
+  toDate: string
+  kind: string
+  note?: string
+  days: number
+}
+
+export interface AvailabilityRequest {
+  employeeId?: number | null
+  fromDate: string
+  toDate: string
+  kind: string
+  note?: string | null
+}
+
+export interface AvailabilityResult {
+  block: AvailabilityRow
+  regenerationRecommended: boolean
+}
+
+export interface AvailabilityPreview {
+  employeeId: number
+  fromDate: string
+  toDate: string
+  calendarDays: number
+  weekdays: number
+  months: string[]
+  scheduledWorkingDays: number
+  coverageAtRisk: number
+  affectedBrandProcesses: string[]
+  rosterExists: boolean
+  publishedOverlap: boolean
+  regenerationRecommended: boolean
+  warnings: string[]
+}
+
+// -------------------------------------------------------------- accounts
+
+export interface AccountRow {
+  id: number
+  email: string
+  displayName: string
+  role: Role
+  podId?: number
+  podName?: string
+  employeeId?: number
+  employeeName?: string
+  enabled: boolean
+  mustChangePassword: boolean
+  lastLoginAt?: string
+  createdAt?: string
+}
+
+export interface AccountRequest {
+  email: string
+  displayName: string
+  role: Role
+  podId?: number | null
+  employeeId?: number | null
+  password?: string | null
+}
+
+export interface AccountUpdateRequest {
+  displayName: string
+  role: Role
+  podId?: number | null
+  employeeId?: number | null
+  enabled: boolean
+}
+
+export interface AccountResult {
+  account: AccountRow
+  temporaryPassword?: string
 }

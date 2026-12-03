@@ -3,6 +3,14 @@ import type { FormEvent } from 'react'
 import { errorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
+/**
+ * A demo build advertises the seeded logins. A private deployment sets
+ * VITE_DEMO_ACCOUNTS=false at build time, so reviewers never see credentials that do
+ * not exist on the server.
+ */
+const DEMO_ACCOUNTS_ENABLED =
+  (import.meta.env as Record<string, string | undefined>).VITE_DEMO_ACCOUNTS !== 'false'
+
 const DEMO_ACCOUNTS = [
   {
     label: 'Administrator',
@@ -26,8 +34,8 @@ const DEMO_ACCOUNTS = [
 
 export function LoginPage() {
   const { login } = useAuth()
-  const [email, setEmail] = useState('admin@datastraw.in')
-  const [password, setPassword] = useState('Admin@12345')
+  const [email, setEmail] = useState(DEMO_ACCOUNTS_ENABLED ? 'admin@datastraw.in' : '')
+  const [password, setPassword] = useState(DEMO_ACCOUNTS_ENABLED ? 'Admin@12345' : '')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -96,25 +104,27 @@ export function LoginPage() {
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
 
-          <div className="demo-accounts">
-            <p>Demo accounts</p>
-            {DEMO_ACCOUNTS.map((account) => (
-              <button
-                key={account.email}
-                type="button"
-                className="demo-account"
-                onClick={() => {
-                  setEmail(account.email)
-                  setPassword(account.password)
-                  setError(null)
-                }}
-              >
-                <span className="demo-role">{account.label}</span>
-                <span className="demo-email">{account.email}</span>
-                <span className="demo-detail">{account.detail}</span>
-              </button>
-            ))}
-          </div>
+          {DEMO_ACCOUNTS_ENABLED && (
+            <div className="demo-accounts">
+              <p>Demo accounts</p>
+              {DEMO_ACCOUNTS.map((account) => (
+                <button
+                  key={account.email}
+                  type="button"
+                  className="demo-account"
+                  onClick={() => {
+                    setEmail(account.email)
+                    setPassword(account.password)
+                    setError(null)
+                  }}
+                >
+                  <span className="demo-role">{account.label}</span>
+                  <span className="demo-email">{account.email}</span>
+                  <span className="demo-detail">{account.detail}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </form>
       </div>
     </div>

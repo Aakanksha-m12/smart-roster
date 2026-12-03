@@ -6,19 +6,23 @@ import { roleLabel, useAuth } from '../auth/AuthContext'
 import { ChangePasswordDialog } from './ChangePasswordDialog'
 import { Banner } from './Feedback'
 import { RulesDrawer } from './RulesDrawer'
+import { AccountsPage } from '../pages/AccountsPage'
+import { AvailabilityPage } from '../pages/AvailabilityPage'
 import { ConflictsPage } from '../pages/ConflictsPage'
+import { DashboardPage } from '../pages/DashboardPage'
 import { LeavePage } from '../pages/LeavePage'
 import { MasterDataPage } from '../pages/MasterDataPage'
 import { RosterPage } from '../pages/RosterPage'
 import { monthLabel } from '../lib/format'
 
-type Tab = 'roster' | 'conflicts' | 'leave' | 'master'
+type Tab = 'dashboard' | 'roster' | 'conflicts' | 'leave' | 'availability' | 'master' | 'accounts'
 
 interface TabDef {
   id: Tab
   label: string
   icon: ReactNode
   managerOnly?: boolean
+  adminOnly?: boolean
 }
 
 function CalendarIcon() {
@@ -57,11 +61,42 @@ function DatabaseIcon() {
   )
 }
 
+function ClockIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  )
+}
+
+function UsersIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <circle cx="9" cy="8" r="3.5" />
+      <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 5.5a3 3 0 0 1 0 5.8M17.5 20a5.5 5.5 0 0 0-2-4.3" />
+    </svg>
+  )
+}
+
+function GaugeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M4 18a8 8 0 1 1 16 0" />
+      <path d="M12 14 16 9" />
+      <circle cx="12" cy="14" r="1.5" />
+    </svg>
+  )
+}
+
 const TABS: TabDef[] = [
+  { id: 'dashboard', label: 'Summary', icon: <GaugeIcon />, adminOnly: true },
   { id: 'roster', label: 'Roster', icon: <CalendarIcon /> },
   { id: 'conflicts', label: 'Conflicts', icon: <AlertIcon />, managerOnly: true },
   { id: 'leave', label: 'Leave', icon: <SunIcon /> },
+  { id: 'availability', label: 'Availability', icon: <ClockIcon /> },
   { id: 'master', label: 'Master data', icon: <DatabaseIcon /> },
+  { id: 'accounts', label: 'Accounts', icon: <UsersIcon />, adminOnly: true },
 ]
 
 function currentMonth(): string {
@@ -73,8 +108,11 @@ export function Shell() {
   const { me, logout } = useAuth()
   const canManage = me?.role === 'ADMIN' || me?.role === 'POD_LEAD'
 
-  const [tab, setTab] = useState<Tab>('roster')
+  // Administrators land on the summary; the grid is one click away. Other roles go
+  // straight to the roster they are allowed to see.
+  const [tab, setTab] = useState<Tab>(me?.role === 'ADMIN' ? 'dashboard' : 'roster')
   const [month, setMonth] = useState(currentMonth)
+  const [monthResolved, setMonthResolved] = useState(false)
   const [versions, setVersions] = useState<RosterSummary[]>([])
   const [version, setVersion] = useState<number | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
@@ -95,11 +133,18 @@ export function Shell() {
     api
       .listRosters()
       .then((list) => {
-        if (!cancelled && list.length > 0) {
-          setMonth(list[0].month)
+        if (!cancelled) {
+          if (list.length > 0) {
+            setMonth(list[0].month)
+          }
+          setMonthResolved(true)
         }
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!cancelled) {
+          setMonthResolved(true)
+        }
+      })
     return () => {
       cancelled = true
     }
@@ -139,7 +184,11 @@ export function Shell() {
     }
   }
 
-  const visibleTabs = TABS.filter((entry) => !entry.managerOnly || canManage)
+  const visibleTabs = TABS.filter(
+    (entry) =>
+      (!entry.managerOnly || canManage) &&
+      (!entry.adminOnly || me?.role === 'ADMIN'),
+  )
   const activeTab = visibleTabs.find((entry) => entry.id === tab) ?? visibleTabs[0]
 
   return (
@@ -222,6 +271,17 @@ export function Shell() {
             </Banner>
           )}
 
+          {!monthResolved && (
+            <div className="page-loading">Loading workspace…</div>
+          )}
+          {monthResolved && tab === 'dashboard' && me?.role === 'ADMIN' && (
+            <DashboardPage
+              month={month}
+              version={version}
+              reloadToken={reloadToken}
+              onNavigate={(next) => setTab(next)}
+            />
+          )}
           {tab === 'roster' && (
             <RosterPage
               month={month}
@@ -243,7 +303,11 @@ export function Shell() {
             />
           )}
           {tab === 'leave' && <LeavePage month={month} reloadToken={reloadToken} />}
+          {tab === 'availability' && (
+            <AvailabilityPage month={month} reloadToken={reloadToken} />
+          )}
           {tab === 'master' && <MasterDataPage />}
+          {tab === 'accounts' && me?.role === 'ADMIN' && <AccountsPage />}
         </main>
       </div>
 

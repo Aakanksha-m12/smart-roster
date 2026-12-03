@@ -114,6 +114,7 @@ export function RosterPage({
   const [period, setPeriod] = useState<Period>('month')
   const [weekStart, setWeekStart] = useState(0)
   const [diff, setDiff] = useState<VersionDiff | null>(null)
+  const [query, setQuery] = useState('')
 
   useEffect(() => {
     setPeriod('month')
@@ -197,20 +198,45 @@ export function RosterPage({
     [view, me],
   )
 
-  const built = useMemo(() => {
+  /** Free-text filter so a manager can find a person by name, code, pod or brand. */
+  const filteredView = useMemo(() => {
     if (!view) {
       return null
     }
+    const text = query.trim().toLowerCase()
+    if (!text) {
+      return view
+    }
+    return {
+      ...view,
+      employees: view.employees.filter((employee) =>
+        [
+          employee.fullName,
+          employee.code,
+          employee.roleTitle,
+          employee.podName,
+          employee.brands,
+        ]
+          .filter(Boolean)
+          .some((value) => value!.toLowerCase().includes(text)),
+      ),
+    }
+  }, [view, query])
+
+  const built = useMemo(() => {
+    if (!filteredView) {
+      return null
+    }
     if (mode === 'brand' || mode === 'process') {
-      return buildProcessRows({ view, coverage, mode })
+      return buildProcessRows({ view: filteredView, coverage, mode })
     }
     return buildEmployeeRows({
-      view,
+      view: filteredView,
       mode,
       employeeId: mode === 'employee' ? selectedEmployee : null,
       canEdit: canEditEmployee,
     })
-  }, [view, coverage, mode, selectedEmployee, canEditEmployee])
+  }, [filteredView, coverage, mode, selectedEmployee, canEditEmployee])
 
   /** Indexes of the days currently on screen: the whole month, or one week of it. */
   const dayIndexes = useMemo(() => {
@@ -570,6 +596,46 @@ export function RosterPage({
         </div>
       </div>
 
+      <details className="help-panel">
+        <summary>How to read this roster</summary>
+        <div className="help-grid">
+          <div>
+            <strong>Rows</strong>
+            <p>
+              Each row is one person. Under the name you see their employee code, role, pod and
+              the brand(s) they are assigned to. Use <em>Find</em> to search any of those.
+            </p>
+          </div>
+          <div>
+            <strong>Cells</strong>
+            <p>
+              A process code (CS, ACC, NDR, …) means the person works that process that day.
+              Relief and multi-brand people also show the brand, for example{' '}
+              <code>AUR·CS*</code> (relief) or <code>NOV·ACC</code>.{' '}
+              <span className="chip">OFF</span> is a weekly off, <span className="chip">LV</span>{' '}
+              is leave, <span className="chip">PH</span> is a public holiday and a dot means the
+              client calendar is closed.
+            </p>
+          </div>
+          <div>
+            <strong>Required vs covered</strong>
+            <p>
+              Required is the sum of minimum headcount across the active brand-processes open
+              that day. Covered is the number of people actually assigned. Deficit is
+              required minus covered — a real capacity shortfall, not a display error.
+            </p>
+          </div>
+          <div>
+            <strong>Weekends</strong>
+            <p>
+              Saturday and Sunday use a lower off cap (default 20% instead of 30%) because most
+              D2C brands are busiest then. A brand that is closed on Sunday shows a dash, not a
+              gap, because it has no demand that day.
+            </p>
+          </div>
+        </div>
+      </details>
+
       {notice && (
         <Banner kind={notice.kind} onDismiss={() => setNotice(null)}>
           {notice.text}
@@ -702,7 +768,10 @@ export function RosterPage({
           <div className="coverage-panel-head">
             <h2>Coverage</h2>
             <span>
-              {view.coverage.covered} of {view.coverage.required} required slots covered
+              {view.coverage.covered} of {view.coverage.required} required person-days covered
+              {view.coverage.required > 0
+                ? ` (${Math.round((view.coverage.covered / view.coverage.required) * 100)}%)`
+                : ''}
             </span>
           </div>
           <div className="coverage-bar">
@@ -739,6 +808,51 @@ export function RosterPage({
               <strong>{view.coverage.openSlots}</strong>
             </div>
           </div>
+          <p className="coverage-note">
+            Required counts only active brand-processes that are open that day. A brand-process
+            marked “Not bought” in Master data adds no demand. Deficit is people missing, not
+            rows — 9 covered against 11 required means 2 real gaps.
+          </p>
+          {coverage && coverage.byBrandProcess.some((row) => row.deficit > 0) && (
+            <div className="gap-breakdown">
+              <h3>Structural coverage gaps</h3>
+              <p className="muted">
+                These are capacity gaps: after leave, weekly offs and closed days, not enough
+                qualified people remain. Fixable scheduling violations (rest, double-booking,
+                a missed FIXED off) are listed under Conflicts and block publishing.
+              </p>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Brand / process</th>
+                    <th scope="col">Required</th>
+                    <th scope="col">Covered</th>
+                    <th scope="col">Short</th>
+                    <th scope="col">Gap days</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[...coverage.byBrandProcess]
+                    .filter((row) => row.deficit > 0)
+                    .sort((a, b) => b.deficit - a.deficit)
+                    .slice(0, 8)
+                    .map((row) => (
+                      <tr key={row.brandProcessId}>
+                        <td>{row.label}</td>
+                        <td>{row.required}</td>
+                        <td>{row.covered}</td>
+                        <td className={row.deficit > 0 ? 'foot-bad' : ''}>{row.deficit}</td>
+                        <td>{row.gapDays}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+              <p className="muted">
+                A single-resource brand cannot be covered on its owner’s weekly off. The fix is
+                cross-training or a bench assignment for that brand, not a looser schedule.
+              </p>
+            </div>
+          )}
         </section>
       )}
 
@@ -819,6 +933,18 @@ export function RosterPage({
                 </option>
               ))}
             </select>
+          </label>
+        )}
+
+        {mode !== 'brand' && mode !== 'process' && (
+          <label className="inline-field search-field">
+            <span>Find</span>
+            <input
+              type="search"
+              value={query}
+              placeholder="Name, code, pod or brand"
+              onChange={(event) => setQuery(event.target.value)}
+            />
           </label>
         )}
 
