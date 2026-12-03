@@ -14,6 +14,6 @@ JOIN comp_off_ledger newer
  AND newer.earned_on = older.earned_on
  AND newer.id > older.id;
 
-ALTER TABLE comp_off_ledger
-    DROP INDEX uq_comp_credit,
-    ADD UNIQUE KEY uq_comp_credit (employee_id, earned_on);
+-- Drop and add in separate statements: TiDB rejects reusing the index name inside one ALTER.
+ALTER TABLE comp_off_ledger DROP INDEX uq_comp_credit;
+ALTER TABLE comp_off_ledger ADD UNIQUE KEY uq_comp_credit (employee_id, earned_on);

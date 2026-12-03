@@ -7,8 +7,13 @@
 --  that was actually covered. brand_process_id closes that gap.
 -- ============================================================
 
+-- TiDB resolves the foreign key before the new column exists when both are added in
+-- one ALTER, so add the column first and the key in a separate statement. MySQL accepts
+-- either form; this order works on both.
 ALTER TABLE roster_day
-  ADD COLUMN brand_process_id BIGINT NULL AFTER brand_id,
+  ADD COLUMN brand_process_id BIGINT NULL AFTER brand_id;
+
+ALTER TABLE roster_day
   ADD CONSTRAINT fk_rd_bp FOREIGN KEY (brand_process_id) REFERENCES brand_process (id);
 
 -- Best-effort backfill for any pre-existing rows: the lowest brand-process id for

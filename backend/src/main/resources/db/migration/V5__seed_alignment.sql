@@ -21,9 +21,12 @@
 -- holiday_type is a label for the UI and reporting; it does not change scheduling.
 -- festival_group groups the rows of one multi-day festival (DIWALI_2026, ...) so the
 -- calendar can render "Diwali (5 days)" instead of five unrelated rows.
+-- TiDB cannot resolve a column added earlier in the same ALTER, so add them separately.
 ALTER TABLE public_holiday
-    ADD COLUMN festival_group VARCHAR(40) NULL AFTER name,
-    ADD COLUMN holiday_type   VARCHAR(20) NOT NULL DEFAULT 'NATIONAL' AFTER festival_group;
+    ADD COLUMN festival_group VARCHAR(40) NULL AFTER name;
+
+ALTER TABLE public_holiday
+    ADD COLUMN holiday_type VARCHAR(20) NOT NULL DEFAULT 'NATIONAL' AFTER festival_group;
 
 -- ------------------------------------------------------------
 -- 2. Supply: 16 single-resource brands, 4 multi-resource brands, 4 floaters
