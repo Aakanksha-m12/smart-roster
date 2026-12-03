@@ -623,6 +623,9 @@ Those are deployment or product decisions, not silently claimed.
 
 ## 11. Demo script (for the video)
 
+This is the full walkthrough. The timed 4-5 minute cut for the assessment is in
+`docs/SUBMISSION.md` section 1.
+
 1. Sign in as admin. The landing **Summary** shows coverage, the structural gap, pending
    leave and brands at risk. **Open roster grid** goes to the calendar.
 2. Open **Master Data** and show a brand-process. Point out the **Demand** column and the
