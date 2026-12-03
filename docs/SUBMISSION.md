@@ -28,7 +28,7 @@ takes 60-90 seconds to generate.
 
 | Time | Screen | Say / do |
 | --- | --- | --- |
-| 0:00 | Login | "This is a multi-brand roster planner. The hard part is not drawing a calendar - it is telling an admin the truth about who is covered." Sign in as `admin@datastraw.in` / `Admin@12345`. Land on the **Summary**. |
+| 0:00 | Login | "This is a multi-brand roster planner. The hard part is not drawing a calendar - it is telling an admin the truth about who is covered." Point at the note under the button: accounts are admin-provisioned, and the demo buttons only fill the form. Sign in as `admin@datastraw.in` / `Admin@12345`. Land on the **Summary**. |
 | 0:20 | Summary | "Before the grid: coverage, the structural gap, pending leave and the brands at risk. Structural gaps are capacity; fixable scheduling violations are listed separately." Point at **Brands at risk**. |
 | 0:40 | Master Data -> Brand-processes | "Demand is opt-in per brand-process. Wildflower Kids does not buy Abandoned Cart Conversions, so the Demand chip is **Not bought**. The row and its assignments stay for history." Toggle it on, then back off. |
 | 1:05 | Roster -> March 2026 | "The planner places weekly offs first, then fills brands, then adds relief, then improves the plan with a seeded search. Same input and seed produces the same roster." Point at the coverage card: "Required, covered and deficit are derived from the plan. If 11 are needed and 9 are on, it says 9 and 2 short - it never rounds up." |

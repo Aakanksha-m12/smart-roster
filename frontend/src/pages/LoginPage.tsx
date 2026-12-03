@@ -104,9 +104,18 @@ export function LoginPage() {
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
 
+          <p className="login-note">
+            Accounts are created by an administrator — there is no public sign-up. Ask your
+            roster admin for access.
+          </p>
+
           {DEMO_ACCOUNTS_ENABLED && (
             <div className="demo-accounts">
-              <p>Demo accounts</p>
+              <p>Assessment demo accounts</p>
+              <div className="demo-hint">
+                Click one to fill the form. Any account an administrator creates signs in
+                through the same form.
+              </div>
               {DEMO_ACCOUNTS.map((account) => (
                 <button
                   key={account.email}

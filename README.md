@@ -85,7 +85,10 @@ and the pre-filled administrator form are compiled in only when the frontend is 
 `VITE_DEMO_ACCOUNTS=true`; the default is `false`, so a normal build shows an empty form.
 The public assessment instance is built with `VITE_DEMO_ACCOUNTS=true` so a reviewer can
 sign in in one click. Local builds keep the accounts in the database, so you can still type
-them by hand. For a throwaway demo build that should advertise them:
+them by hand. The sign-in card also states that accounts are administrator-provisioned;
+the demo buttons only fill the form, and any account created in **Accounts** signs in
+through the same email/password fields. For a throwaway demo build that should advertise
+them:
 
 ```powershell
 $env:VITE_DEMO_ACCOUNTS = "true"

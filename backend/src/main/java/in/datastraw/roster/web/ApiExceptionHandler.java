@@ -26,8 +26,12 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
  *
  * The handler deliberately never returns exception messages from the persistence layer:
  * a SQL constraint name or a stack trace is an information leak, not a helpful error.
+ *
+ * It is scoped to this package so a missing static resource is not turned into a JSON
+ * blob. A browser that asks for an unknown page then falls through to Spring Boot's
+ * error handling, which renders public/error/404.html (or 5xx.html).
  */
-@RestControllerAdvice
+@RestControllerAdvice(basePackages = "in.datastraw.roster.web")
 public class ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);

@@ -93,11 +93,20 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/**").denyAll()
                         .requestMatchers("/error").permitAll()
                         .requestMatchers("/", "/index.html", "/assets/**", "/fonts/**",
                                 "/favicon.ico", "/favicon.svg", "/icons.svg",
                                 "/manifest.webmanifest", "/robots.txt").permitAll()
                         .requestMatchers("/api/**").authenticated()
+                        /*
+                         * An unknown page arrives as a GET. Let it reach MVC so Spring Boot
+                         * can render public/error/404.html instead of the JSON 403 that
+                         * denyAll would return. Every data endpoint lives under /api and is
+                         * matched above, so this only opens reads of static files and the
+                         * error pages. Writes outside /api are still denied below.
+                         */
+                        .requestMatchers(HttpMethod.GET, "/**").permitAll()
                         /*
                          * Deny by default. A new endpoint is closed until it is added to a
                          * rule above, so forgetting an annotation fails safe instead of
