@@ -2,9 +2,12 @@
 -- Replaces the broad schema grant with per-table grants, so roster_app
 -- has no UPDATE or DELETE privilege on audit_log.
 --
+-- If your runtime user is not named roster_app (many managed MySQL providers create a
+-- different user), replace every roster_app below with that username before running.
+--
 --   docker exec -i roster-mysql mysql -uroot -prootpw < docker/hardening/10-app-grants.sql
 
-REVOKE ALL PRIVILEGES ON rosterdb.* FROM 'roster_app'@'%';
+REVOKE IF EXISTS ALL PRIVILEGES ON rosterdb.* FROM 'roster_app'@'%';
 
 -- business tables: full DML
 GRANT SELECT, INSERT, UPDATE, DELETE ON rosterdb.pod                     TO 'roster_app'@'%';

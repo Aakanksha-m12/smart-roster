@@ -1,13 +1,25 @@
+# Local development and demo stack.
+#
+# For a public deployment use the production override:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile full up -d --build
+#
+# The defaults below are demo values. Always set real secrets in .env (or the host's
+# environment) before exposing this stack to anyone outside your machine.
 services:
   mysql:
     image: mysql:8.4
     container_name: roster-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: rootpw
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpw}
       MYSQL_DATABASE: rosterdb
+      # Read by docker/init/01-users.sh to create the two application users.
+      ROSTER_APP_PASSWORD: ${DB_PASSWORD:-apppw}
+      ROSTER_MIGRATOR_PASSWORD: ${FLYWAY_PASSWORD:-migratorpw}
     ports:
-      - "3306:3306"
+      # Bound to loopback on purpose. The database must never be reachable from the
+      # public internet; only the app container talks to it over the Compose network.
+      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
@@ -16,26 +28,84 @@ services:
       - mysql-data:/var/lib/mysql
       - ./docker/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-prootpw"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
       interval: 5s
       timeout: 3s
       retries: 30
 
   app:
-    build: .
+    build:
+      context: .
+      args:
+        # Set to false for a private deployment so the login page does not advertise
+        # demo credentials. The database flag below must match.
+        VITE_DEMO_ACCOUNTS: ${VITE_DEMO_ACCOUNTS:-true}
     profiles: ["full"]
     depends_on:
       mysql:
         condition: service_healthy
     environment:
-      SPRING_PROFILES_ACTIVE: local
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
       DB_URL: jdbc:mysql://mysql:3306/rosterdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Kolkata
       DB_USER: roster_app
-      DB_PASSWORD: apppw
+      DB_PASSWORD: ${DB_PASSWORD:-apppw}
       FLYWAY_USER: roster_migrator
-      FLYWAY_PASSWORD: migratorpw
+      FLYWAY_PASSWORD: ${FLYWAY_PASSWORD:-migratorpw}
+      OFF_CAP_COMPANY_SHARE: ${OFF_CAP_COMPANY_SHARE:-0.30}
+      OFF_CAP_POD_SHARE: ${OFF_CAP_POD_SHARE:-0.35}
+      OFF_CAP_WEEKEND_SHARE: ${OFF_CAP_WEEKEND_SHARE:-0.20}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      TRUST_FORWARDED_HEADERS: ${TRUST_FORWARDED_HEADERS:-false}
+      # Local/demo default. docker-compose.prod.yml forces this to false.
+      DEMO_USERS_ENABLED: ${DEMO_USERS_ENABLED:-true}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-Admin@12345}
+      DEMO_LEAD_PASSWORD: ${DEMO_LEAD_PASSWORD:-PodLead@12345}
+      DEMO_EMPLOYEE_PASSWORD: ${DEMO_EMPLOYEE_PASSWORD:-Employee@12345}
+      APP_BOOTSTRAP_ADMIN_EMAIL: ${APP_BOOTSTRAP_ADMIN_EMAIL:-}
+      APP_BOOTSTRAP_ADMIN_PASSWORD: ${APP_BOOTSTRAP_ADMIN_PASSWORD:-}
     ports:
-      - "8080:8080"
+      # Loopback only. In production put TLS (Caddy, nginx, Traefik or the platform's
+      # load balancer) in front; the app container should not publish plain HTTP itself.
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 45s
+
+  # One-shot least-privilege pass. It waits for the application to finish Flyway, then
+  # replaces the broad schema grant with per-table grants. In particular roster_app has
+  # INSERT and SELECT only on audit_log, so a bug in the application cannot rewrite history.
+  db-grants:
+    image: mysql:8.4
+    container_name: roster-db-grants
+    profiles: ["full"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpw}
+    volumes:
+      - ./docker/hardening/10-app-grants.sql:/grants.sql:ro
+    entrypoint:
+      - sh
+      - -c
+      - |
+        for i in $$(seq 1 90); do
+          count=$$(mysql -h mysql -uroot -p"$$MYSQL_ROOT_PASSWORD" -N -e \
+              "select count(*) from information_schema.tables where table_schema = 'rosterdb' \
+               and table_name in ('audit_log','roster_coverage','login_attempt','SPRING_SESSION_ATTRIBUTES')" \
+              2>/dev/null)
+          if [ "$$count" = "4" ]; then
+            mysql --force -h mysql -uroot -p"$$MYSQL_ROOT_PASSWORD" < /grants.sql
+            exit $$?
+          fi
+          sleep 2
+        done
+        echo "Timed out waiting for the schema; run docker/hardening/10-app-grants.sql by hand." >&2
+        exit 1
+    restart: "no"
 
 volumes:
   mysql-data:

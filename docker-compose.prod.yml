@@ -1,0 +1,26 @@
+# Production override for a single-host Compose deployment.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile full up -d --build
+#
+# Required in .env (or the host environment):
+#   APP_BOOTSTRAP_ADMIN_EMAIL
+#   APP_BOOTSTRAP_ADMIN_PASSWORD   (must satisfy the 12-character password policy)
+#   DB_PASSWORD, FLYWAY_PASSWORD, MYSQL_ROOT_PASSWORD
+#
+# This override expects HTTPS in front of the app (Railway, Render, a reverse proxy or
+# a load balancer). SESSION_COOKIE_SECURE=true means the session cookie is not sent over
+# plain HTTP, which is deliberate.
+services:
+  app:
+    build:
+      args:
+        VITE_DEMO_ACCOUNTS: "false"
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DEMO_USERS_ENABLED: "false"
+      SESSION_COOKIE_SECURE: "true"
+      TRUST_FORWARDED_HEADERS: "true"
+      CORS_ALLOWED_ORIGINS: ""
+      APP_BOOTSTRAP_ADMIN_EMAIL: ${APP_BOOTSTRAP_ADMIN_EMAIL:?Set APP_BOOTSTRAP_ADMIN_EMAIL}
+      APP_BOOTSTRAP_ADMIN_PASSWORD: ${APP_BOOTSTRAP_ADMIN_PASSWORD:?Set APP_BOOTSTRAP_ADMIN_PASSWORD}
