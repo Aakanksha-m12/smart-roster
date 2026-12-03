@@ -92,9 +92,9 @@ one-time temporary password, and note that the user must replace it on first log
 ## 3. Submission email
 
 Send to **ozair.shaikh@datastraw.in** and **aryan.jaiswal@datastraw.in**, CC
-**talent@datastraw**.
+**talent@datastraw.in**.
 
-> Subject: Smart Roster Management System - submission
+> Subject: Smart Roster Management System Assignment - Aakanksha Mestry
 >
 > Hi Ozair and Aryan,
 >
@@ -103,8 +103,8 @@ Send to **ozair.shaikh@datastraw.in** and **aryan.jaiswal@datastraw.in**, CC
 > - GitHub repository: https://github.com/Aakanksha-m12/smart-roster
 > - Live demo: https://smart-roster-elq5.onrender.com
 > - Demo video: <link>
-> - Approach note: attached / `docs/APPROACH.md` in the repo
-> - LinkedIn: <your profile URL>
+> - Approach note: `docs/APPROACH.md` in the repo
+> - LinkedIn: https://www.linkedin.com/in/aakanksha-mestry-9a3515423
 >
 > The public demo is seeded with synthetic data. Sign in as `admin@datastraw.in` with
 > `Admin@12345` (pod lead: `alpha.lead@datastraw.in` / `PodLead@12345`). The free Render
@@ -134,8 +134,9 @@ Send to **ozair.shaikh@datastraw.in** and **aryan.jaiswal@datastraw.in**, CC
 - [x] GitHub repository created and `main` pushed: <https://github.com/Aakanksha-m12/smart-roster>.
 - [x] Deployed to a public HTTPS URL: <https://smart-roster-elq5.onrender.com>.
 - [x] Live smoke test: login, role scoping, generate, publish, CSV/XLSX export.
-- [ ] Record the video and upload it (YouTube unlisted or Google Drive link).
-- [ ] Post the LinkedIn draft and copy the public post URL.
+- [x] Demo video edited to 3:19 with captions and an end card (no voice track).
+- [ ] Upload the edited video to YouTube (Unlisted) or Loom and copy the link.
+- [x] LinkedIn post published: <https://lnkd.in/p/gi6AzaKe>.
 - [ ] Send the submission email with the repo, live URL, video and LinkedIn links.
 - [ ] On a managed database, run `docker/hardening/10-app-grants.sql` where grants allow it.
       The public demo runs on TiDB Cloud Starter, which does not expose the separate
