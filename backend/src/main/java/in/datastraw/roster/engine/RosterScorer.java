@@ -44,6 +44,40 @@ public final class RosterScorer {
         this.availability = new AvailabilityIndex(input, grid.days());
     }
 
+    /**
+     * Score an arbitrary set of already-built cells. Repair uses this after merging the
+     * fresh plan with the manager's locks, so the persisted score describes the plan that
+     * is actually written instead of a different plan that was never shown.
+     */
+    public Score scoreCells(List<RosterPlan.Cell> cells) {
+        RosterState state = RosterState.create(input, grid);
+        Map<Long, Integer> employeeIndex = new HashMap<>();
+        for (int e = 0; e < state.employeeCount(); e++) {
+            employeeIndex.put(state.employeeId(e), e);
+        }
+        Map<java.time.LocalDate, Integer> dayIndex = new HashMap<>();
+        for (int d = 0; d < state.dayCount(); d++) {
+            dayIndex.put(state.day(d), d);
+        }
+        for (RosterPlan.Cell cell : cells) {
+            Integer e = employeeIndex.get(cell.employeeId());
+            Integer d = dayIndex.get(cell.day());
+            if (e == null || d == null) {
+                continue;
+            }
+            if (cell.status() == DayStatus.WORKING) {
+                Long brand = grid.brandOf(cell.brandProcessId());
+                if (brand != null) {
+                    state.setBrand(e, d, brand);
+                }
+                state.setRelief(e, d, cell.relief());
+            } else if (cell.status() == DayStatus.WEEKLY_OFF) {
+                state.setWeeklyOff(e, d, true);
+            }
+        }
+        return score(state);
+    }
+
     public Score score(RosterState state) {
         List<RosterPlan.Cell> cells = state.toCells();
         Map<Long, Map<LocalDate, Integer>> covered = CoverageCounter.count(input, grid, cells);
@@ -110,11 +144,12 @@ public final class RosterScorer {
         }
         int weekendImbalance = state.employeeCount() == 0 ? 0 : maxWeekend - minWeekend;
 
-        int companyLimit = input.offCaps().companyLimit(state.employeeCount());
         int offConcentration = 0;
-        for (int count : companyOffByDay) {
-            if (count > companyLimit) {
-                offConcentration += count - companyLimit;
+        for (int d = 0; d < companyOffByDay.length; d++) {
+            int companyLimit = input.offCaps().companyLimit(
+                    state.employeeCount(), state.day(d).getDayOfWeek());
+            if (companyOffByDay[d] > companyLimit) {
+                offConcentration += companyOffByDay[d] - companyLimit;
             }
         }
 

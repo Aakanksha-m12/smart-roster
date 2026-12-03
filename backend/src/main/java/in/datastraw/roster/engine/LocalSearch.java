@@ -111,10 +111,12 @@ public final class LocalSearch {
      */
     private boolean moveOff(RosterState state) {
         int e = random.nextInt(state.employeeCount());
+        EngineInput.EmployeeDef employee = state.employee(e);
         int off = -1;
         for (int attempt = 0; attempt < 8 && off < 0; attempt++) {
             int d = random.nextInt(state.dayCount());
-            if (state.isWeeklyOff(e, d) && !state.isBlocked(e, d)) {
+            if (state.isWeeklyOff(e, d) && !state.isBlocked(e, d)
+                    && !state.isHolidayDay(e, d)) {
                 off = d;
             }
         }
@@ -123,7 +125,18 @@ public final class LocalSearch {
         }
         int target = random.nextInt(state.dayCount());
         long brand = state.brandAt(e, target);
-        if (target == off || brand == 0 || state.isBlocked(e, target)) {
+        if (target == off || brand == 0 || state.isBlocked(e, target)
+                || state.isHolidayDay(e, target) || !state.isSchedulable(e, target)) {
+            return false;
+        }
+        /*
+         * FIXED means the weekly off belongs on the preferred weekday. Local search used
+         * to move it anywhere, silently destroying the one hard preference the placer had
+         * honoured.
+         */
+        if (policy.isFixed(employee)
+                && (!policy.isPreferred(employee, state.day(target))
+                        || !policy.isPreferred(employee, state.day(off)))) {
             return false;
         }
         if (!state.canServeBrand(e, brand, state.day(off))) {
@@ -151,7 +164,18 @@ public final class LocalSearch {
         if (state.isBlocked(e1, d2) || state.isBlocked(e2, d1)) {
             return false;
         }
+        if (state.isHolidayDay(e1, d2) || state.isHolidayDay(e2, d1)) {
+            return false;
+        }
         if (!state.isAvailable(e1, d2) || !state.isAvailable(e2, d1)) {
+            return false;
+        }
+        EngineInput.EmployeeDef first = state.employee(e1);
+        EngineInput.EmployeeDef second = state.employee(e2);
+        if (policy.isFixed(first) && !policy.isPreferred(first, state.day(d2))) {
+            return false;
+        }
+        if (policy.isFixed(second) && !policy.isPreferred(second, state.day(d1))) {
             return false;
         }
         state.setWeeklyOff(e1, d1, false);
@@ -236,18 +260,32 @@ public final class LocalSearch {
     }
 
     private int capExcess(RosterState state) {
-        int limit = input.offCaps().companyLimit(state.employeeCount());
-        int[] byDay = new int[state.dayCount()];
+        int[] companyByDay = new int[state.dayCount()];
+        Map<Long, int[]> podByDay = new HashMap<>();
         for (int e = 0; e < state.employeeCount(); e++) {
+            long podId = state.employee(e).podId();
             for (int d = 0; d < state.dayCount(); d++) {
                 if (state.isWeeklyOff(e, d) && !state.isBlocked(e, d)) {
-                    byDay[d]++;
+                    companyByDay[d]++;
+                    podByDay.computeIfAbsent(podId, key -> new int[state.dayCount()])[d]++;
                 }
             }
         }
         int excess = 0;
-        for (int count : byDay) {
-            excess += Math.max(0, count - limit);
+        for (int d = 0; d < companyByDay.length; d++) {
+            int companyLimit = input.offCaps().companyLimit(
+                    state.employeeCount(), state.day(d).getDayOfWeek());
+            excess += Math.max(0, companyByDay[d] - companyLimit);
+        }
+        for (Map.Entry<Long, int[]> pod : podByDay.entrySet()) {
+            long podId = pod.getKey();
+            int size = (int) input.employees().stream()
+                    .filter(employee -> employee.podId() == podId)
+                    .count();
+            for (int d = 0; d < state.dayCount(); d++) {
+                int podLimit = input.offCaps().podLimit(size, state.day(d).getDayOfWeek());
+                excess += Math.max(0, pod.getValue()[d] - podLimit);
+            }
         }
         return excess;
     }

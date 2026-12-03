@@ -21,8 +21,6 @@ import java.util.Set;
  */
 public final class DayAssigner {
 
-    private static final int MAX_CONSECUTIVE = RestRules.MAX_CONSECUTIVE_DAYS;
-
     private final EngineInput input;
     private final DemandGrid grid;
 
@@ -90,7 +88,7 @@ public final class DayAssigner {
             if (!state.isAvailable(e, d) || !state.canServeBrand(e, brandId, day)) {
                 continue;
             }
-            if (state.streakBefore(e, d) >= MAX_CONSECUTIVE) {
+            if (state.wouldExceedRun(e, d)) {
                 continue;
             }
             int credit = marginalCredit(state, e, day, brandId, covered);
@@ -138,7 +136,7 @@ public final class DayAssigner {
         if (RosterState.isWeekend(day)) {
             gain -= (long) w.weekendImbalance() * state.weekendShifts(e);
         }
-        if (grid.isHolidayForEmployee(state.employeeId(e), day)) {
+        if (grid.holidayAppliesToEmployee(state.employeeId(e), day)) {
             gain -= (long) w.weekendImbalance() * state.holidayShifts(e);
         }
         return gain;

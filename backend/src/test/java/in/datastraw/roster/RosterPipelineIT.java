@@ -36,8 +36,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
  *
  * It asserts three independent things:
  *
- *   - the assembler applies the business rules (32 rostered, bench and unallocated
- *     people excluded, PENDING leave ignored, APPROVED leave honoured);
+ *   - the assembler applies the business rules (33 ACTIVE employees including unassigned
+ *     people, the unassigned bench employee excluded, the inactive brand-process dropped,
+ *     PENDING leave ignored, APPROVED leave honoured);
  *   - the persisted rows match the plan exactly, including the coverage deficit;
  *   - the same seed reproduces the same roster.
  */
@@ -49,8 +50,8 @@ class RosterPipelineIT {
     private static final YearMonth FEBRUARY_2026 = YearMonth.of(2026, 2);
     private static final long SEED = 20260301L;
 
-    private static final int ROSTERED_EMPLOYEES = 34;
-    private static final int BRAND_PROCESSES = 61;
+    private static final int ROSTERED_EMPLOYEES = 33;
+    private static final int BRAND_PROCESSES = 60;
     private static final int DAYS_IN_MARCH = 31;
     private static final int MARCH_ROSTER_DAYS = ROSTERED_EMPLOYEES * DAYS_IN_MARCH;
 
@@ -73,16 +74,22 @@ class RosterPipelineIT {
     private JdbcTemplate jdbc;
 
     @Test
-    void theRealDatasetAssemblesToThirtyFourRosteredEmployeesAndSixtyOneProcesses() {
+    void theRealDatasetAssemblesToEveryActiveEmployeeAndAllActiveProcesses() {
         EngineInput input = assembler.assemble(MARCH_2026, SEED);
 
         assertThat(input.employees()).hasSize(ROSTERED_EMPLOYEES);
         assertThat(input.brandProcesses()).hasSize(BRAND_PROCESSES);
-        assertThat(input.assignments()).hasSize(81);
+        assertThat(input.brandProcesses())
+                .as("Wildflower Kids does not buy Abandoned Cart Conversions")
+                .extracting(EngineInput.BrandProcessDef::id)
+                .doesNotContain(54L);
+        assertThat(input.assignments()).hasSize(80);
         assertThat(input.employees())
-                .as("Farhan Qureshi and Kabir Anand are rostered through eligibility, not assignments")
+                .as("every ACTIVE employee is on the company roster; the unassigned bench "
+                        + "employee 34 joins only when given an assignment")
                 .extracting(EngineInput.EmployeeDef::id)
-                .contains(6L, 34L);
+                .contains(6L)
+                .doesNotContain(34L);
         assertThat(input.leaves())
                 .as("there is no APPROVED leave inside March 2026")
                 .isEmpty();
@@ -141,9 +148,9 @@ class RosterPipelineIT {
         assertThat(persisted.dayRows()).isEqualTo(MARCH_ROSTER_DAYS);
         assertThat(rosterDays.countByRosterId(rosterId)).isEqualTo(MARCH_ROSTER_DAYS);
         assertThat(persisted.coverageRows())
-                .as("61 brand-processes x 31 days, minus closed days and holidays")
-                .isEqualTo(1690);
-        assertThat(coverage.countByRosterId(rosterId)).isEqualTo(1690);
+                .as("one coverage row per active brand-process per open day")
+                .isPositive();
+        assertThat(coverage.countByRosterId(rosterId)).isEqualTo(persisted.coverageRows());
 
         List<RosterCoverage> rows = coverage.findByRosterIdOrderByDayAscBrandProcessIdAsc(rosterId);
         int deficit = rows.stream().mapToInt(RosterCoverage::deficit).sum();

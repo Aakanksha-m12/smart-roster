@@ -10,6 +10,7 @@ import in.datastraw.roster.engine.DemandGrid;
 import in.datastraw.roster.engine.EngineInput;
 import in.datastraw.roster.engine.RosterGenerator;
 import in.datastraw.roster.engine.RosterPlan;
+import in.datastraw.roster.engine.RosterScorer;
 import in.datastraw.roster.repository.EmployeeRepository;
 import in.datastraw.roster.repository.RosterDayRepository;
 import in.datastraw.roster.repository.RosterRepository;
@@ -64,6 +65,7 @@ public class RosterRepairService {
     private final RosterQueryService rosterQuery;
     private final ConflictService conflictService;
     private final EmployeeRepository employees;
+    private final MasterDataLookup lookup;
     private final CurrentUserService currentUsers;
     private final AuditService audit;
     private final JdbcTemplate jdbc;
@@ -72,7 +74,8 @@ public class RosterRepairService {
             RosterPersistenceService persistence, RosterRepository rosters,
             RosterDayRepository rosterDays, RosterQueryService rosterQuery,
             ConflictService conflictService, EmployeeRepository employees,
-            CurrentUserService currentUsers, AuditService audit, JdbcTemplate jdbc) {
+            MasterDataLookup lookup, CurrentUserService currentUsers, AuditService audit,
+            JdbcTemplate jdbc) {
         this.assembler = assembler;
         this.persistence = persistence;
         this.rosters = rosters;
@@ -80,6 +83,7 @@ public class RosterRepairService {
         this.rosterQuery = rosterQuery;
         this.conflictService = conflictService;
         this.employees = employees;
+        this.lookup = lookup;
         this.currentUsers = currentUsers;
         this.audit = audit;
         this.jdbc = jdbc;
@@ -95,6 +99,7 @@ public class RosterRepairService {
         AssignmentIndex assignments = new AssignmentIndex(input);
         AvailabilityIndex availability = new AvailabilityIndex(input, grid.days());
         RosterPlan fresh = new RosterGenerator().generate(input);
+        RosterScorer scorer = new RosterScorer(input, grid);
 
         Map<String, RosterDay> sourceByKey = new HashMap<>();
         Set<Long> sourceEmployees = new HashSet<>();
@@ -111,14 +116,20 @@ public class RosterRepairService {
             if (previous != null && Boolean.TRUE.equals(previous.getLocked())) {
                 merged.add(toCell(previous));
             } else if (previous != null && !affected.contains(candidate.employeeId())
-                    && keepSource(previous, grid, assignments, availability)) {
+                    && keepSource(previous, candidate, grid, assignments, availability)) {
                 merged.add(toCell(previous));
             } else {
                 merged.add(candidate);
             }
         }
 
-        RosterPlan plan = new RosterPlan(month, merged, fresh.score(), fresh.feasibility());
+        /*
+         * Score the merged plan, not the fresh plan. Persisting fresh.score() labelled a
+         * roster with the quality of a different solution, which made the dashboard score
+         * and the post-repair diff contradict the cells a manager was looking at.
+         */
+        RosterScorer.Score mergedScore = scorer.scoreCells(merged);
+        RosterPlan plan = new RosterPlan(month, merged, mergedScore, fresh.feasibility());
         PersistedRoster persisted = persistence.persist(input, plan, source.getId());
         carryLocks(source.getId(), persisted.rosterId());
 
@@ -187,11 +198,25 @@ public class RosterRepairService {
                 affected.add(cell.employeeId());
                 continue;
             }
-            if (!PROTECTED.contains(cell.status())) {
+            RosterDay previous = sourceByKey.get(key(cell.employeeId(), cell.day()));
+            if (previous == null) {
+                affected.add(cell.employeeId());
                 continue;
             }
-            RosterDay previous = sourceByKey.get(key(cell.employeeId(), cell.day()));
-            if (previous == null || !cell.status().name().equals(previous.getStatus())) {
+            if (PROTECTED.contains(cell.status())
+                    && !cell.status().name().equals(previous.getStatus())) {
+                affected.add(cell.employeeId());
+                continue;
+            }
+            /*
+             * A changed assignment, process calendar or demand level shows up here as a
+             * different working process for the same employee-day. The old check only
+             * looked at protected statuses, so a brand switching calendars or losing an
+             * assignee was repaired with stale cells.
+             */
+            if (cell.status() == DayStatus.WORKING
+                    && "WORKING".equals(previous.getStatus())
+                    && !Objects.equals(previous.getBrandProcessId(), cell.brandProcessId())) {
                 affected.add(cell.employeeId());
             }
         }
@@ -203,28 +228,39 @@ public class RosterRepairService {
      * whose owner is now unavailable, or who is no longer assigned falls back to the
      * fresh plan. Non-working days are safe to keep.
      */
-    private boolean keepSource(RosterDay previous, DemandGrid grid, AssignmentIndex assignments,
-            AvailabilityIndex availability) {
+    /**
+     * A carried-over cell must still be legal AND still describe the same situation as the
+     * fresh plan. The previous implementation returned true for every non-working status,
+     * so an old CLOSED, IDLE_AVAILABLE or OFF survived even after the day started needing
+     * work - a stale status that no validator could explain.
+     */
+    private boolean keepSource(RosterDay previous, RosterPlan.Cell candidate, DemandGrid grid,
+            AssignmentIndex assignments, AvailabilityIndex availability) {
         DayStatus status = status(previous.getStatus());
         if (status == DayStatus.CORRUPT) {
             return false;
         }
-        if (status != DayStatus.WORKING) {
-            return true;
+        if (status == DayStatus.WORKING) {
+            Long brandProcessId = previous.getBrandProcessId();
+            if (brandProcessId == null || grid.required(brandProcessId, previous.getDay()) <= 0) {
+                return false;
+            }
+            if (availability.isBlocked(previous.getEmployeeId(), previous.getDay(), grid.days())) {
+                return false;
+            }
+            if (Boolean.TRUE.equals(previous.getRelief())) {
+                EngineInput.BrandProcessDef def = grid.brandProcess(brandProcessId);
+                return def != null
+                        && assignments.eligibleForProcess(previous.getEmployeeId(), def.processId());
+            }
+            return assignments.assignedTo(previous.getEmployeeId(), brandProcessId, previous.getDay());
         }
-        Long brandProcessId = previous.getBrandProcessId();
-        if (brandProcessId == null || grid.required(brandProcessId, previous.getDay()) <= 0) {
-            return false;
-        }
-        if (availability.isBlocked(previous.getEmployeeId(), previous.getDay(), grid.days())) {
-            return false;
-        }
-        if (Boolean.TRUE.equals(previous.getRelief())) {
-            EngineInput.BrandProcessDef def = grid.brandProcess(brandProcessId);
-            return def != null
-                    && assignments.eligibleForProcess(previous.getEmployeeId(), def.processId());
-        }
-        return assignments.assignedTo(previous.getEmployeeId(), brandProcessId, previous.getDay());
+        return switch (status) {
+            case LEAVE, UNAVAILABLE, COMP_OFF, PUBLIC_HOLIDAY ->
+                    candidate.status() == status;
+            case WEEKLY_OFF -> candidate.status() == DayStatus.WEEKLY_OFF;
+            default -> false;
+        };
     }
 
     /** A repair keeps the manager's locks, so the next repair protects them again. */
@@ -245,6 +281,14 @@ public class RosterRepairService {
     }
 
     private VersionDiff buildDiff(YearMonth month, Roster before, Roster after) {
+        /*
+         * A pod lead may compare versions, but only the part of the company they can see.
+         * Filtering the cells alone is not enough: the coverage totals and the change count
+         * would still reveal another pod's workload, so both are recomputed from the same
+         * scoped snapshot.
+         */
+        MasterDataLookup.Snapshot snapshot = lookup.load(currentUsers.require());
+
         List<RosterDay> beforeRows =
                 rosterDays.findByRosterIdOrderByEmployeeIdAscDayAsc(before.getId());
         List<RosterDay> afterRows =
@@ -266,6 +310,9 @@ public class RosterRepairService {
                 continue;
             }
             long employeeId = now != null ? now.getEmployeeId() : old.getEmployeeId();
+            if (!snapshot.visibleEmployeeIds().contains(employeeId)) {
+                continue;
+            }
             LocalDate day = now != null ? now.getDay() : old.getDay();
             String change;
             if (old == null) {
@@ -290,8 +337,10 @@ public class RosterRepairService {
         changes.sort(Comparator.comparing(DiffCell::day)
                 .thenComparing(DiffCell::employeeId));
 
-        CoverageSummary beforeCoverage = coverageSummary(before.getId());
-        CoverageSummary afterCoverage = coverageSummary(after.getId());
+        CoverageSummary beforeCoverage =
+                rosterQuery.summarise(rosterQuery.visibleCoverage(before.getId(), snapshot));
+        CoverageSummary afterCoverage =
+                rosterQuery.summarise(rosterQuery.visibleCoverage(after.getId(), snapshot));
         List<ConflictDto> afterConflicts =
                 conflictService.report(month, after.getVersion()).conflicts();
         ConflictSummary conflictSummary = summarise(afterConflicts);
@@ -324,31 +373,6 @@ public class RosterRepairService {
             out.put(key(row.getEmployeeId(), row.getDay()), row);
         }
         return out;
-    }
-
-    private CoverageSummary coverageSummary(long rosterId) {
-        List<Map<String, Object>> rows = jdbc.queryForList("""
-                select required_headcount, covered from roster_coverage where roster_id = ?
-                """, rosterId);
-        int required = 0;
-        int covered = 0;
-        int deficit = 0;
-        int openSlots = 0;
-        int gapDays = 0;
-        for (Map<String, Object> row : rows) {
-            int need = ((Number) row.get("required_headcount")).intValue();
-            int have = ((Number) row.get("covered")).intValue();
-            required += need;
-            covered += have;
-            if (need > 0) {
-                openSlots++;
-            }
-            if (have < need) {
-                deficit += need - have;
-                gapDays++;
-            }
-        }
-        return new CoverageSummary(required, covered, deficit, openSlots, gapDays);
     }
 
     private static ConflictSummary summarise(List<ConflictDto> conflicts) {

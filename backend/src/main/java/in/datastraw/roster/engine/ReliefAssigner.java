@@ -53,7 +53,14 @@ public final class ReliefAssigner {
             if (best < 0) {
                 return;
             }
-            boolean relief = !grid.canServeBrand(state.employeeId(best), brandId, day);
+            /*
+             * Relief means "covering a process I do not own", not merely "a brand I am not
+             * assigned to". An owner of the brand's CS queue who plugs an ACC gap is relief
+             * too, and used to be recorded as ordinary working, so the gap stayed in the
+             * coverage table even though they were standing in it.
+             */
+            boolean relief = targetProcess < 0
+                    || !assignments.assignedTo(state.employeeId(best), targetProcess, day);
             state.setBrand(best, d, brandId);
             state.setRelief(best, d, relief);
         }
@@ -81,7 +88,7 @@ public final class ReliefAssigner {
         int bestCredit = 0;
         int bestWeekend = Integer.MAX_VALUE;
         for (int e = 0; e < state.employeeCount(); e++) {
-            if (!state.isAvailable(e, d) || state.streakBefore(e, d) >= RestRules.MAX_CONSECUTIVE_DAYS) {
+            if (!state.isAvailable(e, d) || state.wouldExceedRun(e, d)) {
                 continue;
             }
             if (!state.canServeBrandThroughEligibility(e, brandId, day)) {

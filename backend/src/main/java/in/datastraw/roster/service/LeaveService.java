@@ -20,6 +20,7 @@ import in.datastraw.roster.web.dto.LeaveDtos.LeaveDecisionResult;
 import in.datastraw.roster.web.dto.LeaveDtos.LeaveImpact;
 import in.datastraw.roster.web.dto.LeaveDtos.LeavePreview;
 import in.datastraw.roster.web.dto.LeaveDtos.LeaveRow;
+import jakarta.persistence.EntityManager;
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 import java.time.DayOfWeek;
@@ -70,11 +71,12 @@ public class LeaveService {
     private final JdbcTemplate jdbc;
     private final AuditService audit;
     private final RosterRepairService repairs;
+    private final EntityManager entityManager;
 
     public LeaveService(LeaveRequestRepository leaves, EmployeeRepository employees,
             PodRepository pods, RosterRepository rosters, ScopeGuard scopeGuard,
             CurrentUserService currentUsers, JdbcTemplate jdbc, AuditService audit,
-            RosterRepairService repairs) {
+            RosterRepairService repairs, EntityManager entityManager) {
         this.leaves = leaves;
         this.employees = employees;
         this.pods = pods;
@@ -84,6 +86,7 @@ public class LeaveService {
         this.jdbc = jdbc;
         this.audit = audit;
         this.repairs = repairs;
+        this.entityManager = entityManager;
     }
 
     @Transactional(readOnly = true)
@@ -350,6 +353,15 @@ public class LeaveService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
                         "The employee for this leave request no longer exists"));
         scopeGuard.requireCanApprove(employee);
+        /*
+         * A manager with an employee record is still an employee for their own leave.
+         * Without this guard a pod lead could approve their own request and the audit
+         * trail would name the same person as requester and decision-maker.
+         */
+        if (user.employeeId() != null && user.employeeId().equals(leave.getEmployeeId())) {
+            throw new ApiException(HttpStatus.FORBIDDEN,
+                    "You cannot decide your own leave request");
+        }
 
         String status = request.status().toUpperCase(java.util.Locale.ROOT);
         if (!DECISIONS.contains(status)) {
@@ -379,7 +391,13 @@ public class LeaveService {
                 "to", leave.getToDate().toString(),
                 "publishedOverlap", publishedOverlap));
 
-        LeaveRequest reloaded = leaves.findById(id).orElseThrow();
+        /*
+         * The decision is written with JDBC for the optimistic guard. The entity loaded at
+         * the start of this transaction still holds PENDING, so refresh it before shaping
+         * the response; otherwise the caller is told the approval did not happen.
+         */
+        entityManager.refresh(leave);
+        LeaveRequest reloaded = leave;
         Map<Long, Pod> podById = pods.findAllByOrderByIdAsc().stream()
                 .collect(Collectors.toMap(Pod::getId, pod -> pod));
         boolean regenerationRecommended = "APPROVED".equals(status)

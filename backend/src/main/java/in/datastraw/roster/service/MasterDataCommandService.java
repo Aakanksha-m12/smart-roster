@@ -339,11 +339,16 @@ public class MasterDataCommandService {
             jdbc.update("update brand_process set operating_calendar_id = ? where id = ?",
                     request.operatingCalendarId(), id);
         }
+        if (request.active() != null) {
+            jdbc.update("update brand_process set active = ? where id = ?",
+                    request.active(), id);
+        }
         audit.record("MASTER_BRAND_PROCESS_UPDATED", "brand_process", id, Map.of(
                 "minHeadcount", request.minHeadcount() == null ? "unchanged" : request.minHeadcount(),
                 "priority", request.priority() == null ? "unchanged" : request.priority(),
                 "calendarId", request.operatingCalendarId() == null
-                        ? "unchanged" : request.operatingCalendarId()));
+                        ? "unchanged" : request.operatingCalendarId(),
+                "active", request.active() == null ? "unchanged" : request.active()));
     }
 
     // ------------------------------------------------- operating calendars
@@ -546,6 +551,30 @@ public class MasterDataCommandService {
             throw new ApiException(HttpStatus.CONFLICT,
                     "That employee is already eligible for this process");
         }
+    }
+
+    @Transactional
+    public long updateEligibility(long id, EligibilityRequest request) {
+        requireRow("employee_eligibility", id, "Eligibility link");
+        requireRow("employee", request.employeeId(), "Employee");
+        requireRow("process", request.processId(), "Process");
+        String level = enumOrDefault(request.level(), "Eligibility level",
+                ELIGIBILITY_LEVELS, "TRAINED");
+        try {
+            jdbc.update("""
+                    update employee_eligibility
+                    set employee_id = ?, process_id = ?, level = ?
+                    where id = ?
+                    """, request.employeeId(), request.processId(), level, id);
+        } catch (DuplicateKeyException e) {
+            throw new ApiException(HttpStatus.CONFLICT,
+                    "That employee is already eligible for this process");
+        }
+        audit.record("MASTER_ELIGIBILITY_UPDATED", "employee_eligibility", id, Map.of(
+                "employeeId", request.employeeId(),
+                "processId", request.processId(),
+                "level", level));
+        return id;
     }
 
     @Transactional

@@ -43,6 +43,9 @@ public enum ConflictType {
     /** The persisted status is not one the engine understands. */
     CORRUPT_DAY_STATUS(Severity.BLOCKER),
 
+    /** A roster_day row references an employee who is not in master data. */
+    UNKNOWN_EMPLOYEE(Severity.BLOCKER),
+
     /** Too many people are off on one day (soft cap, reported not silently accepted). */
     OFF_CAP_EXCEEDED(Severity.MEDIUM),
 

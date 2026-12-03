@@ -328,11 +328,12 @@ public final class DemandGrid {
     }
 
     /**
-     * True when this day is a public holiday that closed one of the employee's processes
-     * which would otherwise have been open by weekday. Used to label PUBLIC_HOLIDAY
-     * rather than leaving the day looking like an unexplained absence.
+     * True only when a public holiday closed every process this employee could have
+     * worked that weekday. A brand that stays open on holidays is still work, so the
+     * day is not a holiday for the person serving it.
      */
     public boolean isHolidayForEmployee(long employeeId, LocalDate d) {
+        boolean anyScheduledWeekday = false;
         for (EngineInput.AssignmentDef a : assignmentsByEmployee.getOrDefault(employeeId, List.of())) {
             if (!a.activeOn(d)) {
                 continue;
@@ -341,7 +342,26 @@ public final class DemandGrid {
             if (bp == null || !bp.openOn(d.getDayOfWeek())) {
                 continue;
             }
-            if (!bp.worksOnPublicHoliday() && isHoliday(bp.brandId(), d)) {
+            anyScheduledWeekday = true;
+            if (isOpen(bp, d)) {
+                return false;
+            }
+        }
+        return anyScheduledWeekday;
+    }
+
+    /**
+     * True when a public holiday applies to a brand the employee serves, whether or not
+     * the brand closes. Comp-off is earned only when the person actually worked that
+     * holiday, so callers pair this with a WORKING row and the brand that was worked.
+     */
+    public boolean holidayAppliesToEmployee(long employeeId, LocalDate d) {
+        for (EngineInput.AssignmentDef a : assignmentsByEmployee.getOrDefault(employeeId, List.of())) {
+            if (!a.activeOn(d)) {
+                continue;
+            }
+            EngineInput.BrandProcessDef bp = byId.get(a.brandProcessId());
+            if (bp != null && isHoliday(bp.brandId(), d)) {
                 return true;
             }
         }

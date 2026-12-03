@@ -89,6 +89,10 @@ public class RosterQueryService {
         MasterDataLookup.Snapshot snapshot = lookup.load(user);
 
         List<RosterDay> days = rosterDays.findByRosterIdOrderByEmployeeIdAscDayAsc(roster.getId());
+        Set<Long> usedBrandProcessIds = days.stream()
+                .map(RosterDay::getBrandProcessId)
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toSet());
         List<CellRow> cells = days.stream()
                 .filter(day -> snapshot.visibleEmployeeIds().contains(day.getEmployeeId()))
                 .map(day -> new CellRow(day.getEmployeeId(), day.getDay(), day.getStatus(),
@@ -104,6 +108,8 @@ public class RosterQueryService {
                 .toList();
 
         List<BrandProcessRow> brandProcesses = snapshot.brandProcesses().stream()
+                .filter(bp -> Boolean.TRUE.equals(bp.getActive())
+                        || usedBrandProcessIds.contains(bp.getId()))
                 .sorted(Comparator.comparing(BrandProcess::getId))
                 .map(bp -> toBrandProcessRow(bp, snapshot))
                 .toList();
@@ -145,6 +151,7 @@ public class RosterQueryService {
                     BrandProcess bp = snapshot.brandProcessById().get(row.getBrandProcessId());
                     Brand brand = bp == null ? null : snapshot.brandById().get(bp.getBrandId());
                     BusinessProcess process = bp == null ? null : snapshot.processById().get(bp.getProcessId());
+                    int required = row.getRequiredHeadcount();
                     return new CoverageRow(
                             row.getBrandProcessId(),
                             brand == null ? null : brand.getCode(),
@@ -152,8 +159,8 @@ public class RosterQueryService {
                             process == null ? null : process.getCode(),
                             process == null ? null : process.getName(),
                             row.getDay(),
-                            row.getRequiredHeadcount(),
-                            row.getCovered(),
+                            required,
+                            filledSlots(row),
                             row.deficit());
                 })
                 .toList();
@@ -162,7 +169,7 @@ public class RosterQueryService {
         for (RosterCoverage row : visible) {
             int[] values = aggregates.computeIfAbsent(row.getBrandProcessId(), key -> new int[5]);
             values[0] += row.getRequiredHeadcount();
-            values[1] += row.getCovered();
+            values[1] += filledSlots(row);
             values[2] += row.deficit();
             if (row.getRequiredHeadcount() > 0) {
                 values[3]++;
@@ -219,6 +226,16 @@ public class RosterQueryService {
     public List<RosterCoverage> visibleCoverage(long rosterId, MasterDataLookup.Snapshot snapshot) {
         return coverage.findByRosterIdOrderByDayAscBrandProcessIdAsc(rosterId).stream()
                 .filter(row -> snapshot.visibleBrandProcessIds().contains(row.getBrandProcessId()))
+                /*
+                 * A brand-process the brand has stopped buying must not count against
+                 * coverage, even on a draft generated before the Demand toggle was
+                 * flipped. The persisted row stays for history, but the live report hides
+                 * it, so the card and the conflict report agree immediately.
+                 */
+                .filter(row -> {
+                    BrandProcess bp = snapshot.brandProcessById().get(row.getBrandProcessId());
+                    return bp != null && Boolean.TRUE.equals(bp.getActive());
+                })
                 .toList();
     }
 
@@ -230,7 +247,7 @@ public class RosterQueryService {
         int gapDays = 0;
         for (RosterCoverage row : rows) {
             required += row.getRequiredHeadcount();
-            covered += row.getCovered();
+            covered += filledSlots(row);
             deficit += row.deficit();
             if (row.getRequiredHeadcount() > 0) {
                 openSlots++;
@@ -240,6 +257,18 @@ public class RosterQueryService {
             }
         }
         return new CoverageSummary(required, covered, deficit, openSlots, gapDays);
+    }
+
+    /**
+     * Slots that are actually filled, not people assigned.
+     *
+     * A person working a brand-day can credit several processes of the same brand, so the
+     * raw covered count can be higher than the requirement for that process. Overstaffing
+     * one process must never offset a gap on another, and the headline percentage must
+     * not exceed 100. Cap each row at its requirement before summing.
+     */
+    private static int filledSlots(RosterCoverage row) {
+        return Math.min(row.getCovered(), row.getRequiredHeadcount());
     }
 
     public boolean configDrift(Roster roster) {
@@ -276,7 +305,29 @@ public class RosterQueryService {
                 employee.getPodId(),
                 pod == null ? null : pod.getName(),
                 employee.getRoleTitle(),
-                employee.getStatus());
+                employee.getStatus(),
+                brandsFor(employee.getId(), snapshot));
+    }
+
+    /**
+     * The brands an employee can currently serve, so the roster row answers "who is this
+     * person and which client do they belong to?" without opening master data.
+     */
+    public String brandsFor(long employeeId, MasterDataLookup.Snapshot snapshot) {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        for (Assignment assignment : snapshot.assignmentsByEmployee()
+                .getOrDefault(employeeId, List.of())) {
+            if (assignment.getEffectiveTo() != null
+                    && assignment.getEffectiveTo().isBefore(LocalDate.now())) {
+                continue;
+            }
+            BrandProcess bp = snapshot.brandProcessById().get(assignment.getBrandProcessId());
+            Brand brand = bp == null ? null : snapshot.brandById().get(bp.getBrandId());
+            if (brand != null) {
+                names.add(brand.getName());
+            }
+        }
+        return names.isEmpty() ? null : String.join(", ", names);
     }
 
     public BrandProcessRow toBrandProcessRow(BrandProcess bp, MasterDataLookup.Snapshot snapshot) {
@@ -294,7 +345,8 @@ public class RosterQueryService {
                 bp.getMinHeadcount(),
                 bp.getPriority(),
                 calendar == null ? null : calendar.getCode(),
-                calendar == null ? null : calendar.getName());
+                calendar == null ? null : calendar.getName(),
+                bp.getActive());
     }
 
     /** Convenience for the CSV exporter and tests: a lookup keyed by employee and day. */

@@ -106,7 +106,14 @@ public record EngineInput(
         FLEXIBLE
     }
 
-    /** A brand-process owns its calendar and its minimum headcount. */
+    /**
+     * A brand-process owns its calendar and its minimum headcount.
+     *
+     * brandName and processName are display-only. They travel with the engine input so
+     * every conflict message can say "Aurelia / Customer Support" instead of leaking
+     * database ids to an operations manager. They are deliberately excluded from the
+     * scheduling decisions and from ConfigHasher.
+     */
     public record BrandProcessDef(
             long id,
             long brandId,
@@ -114,7 +121,25 @@ public record EngineInput(
             int weekdayMask,
             boolean worksOnPublicHoliday,
             int minHeadcount,
-            int priority) {
+            int priority,
+            String brandName,
+            String processName) {
+
+        /** Backwards-compatible constructor for tests and callers that only need ids. */
+        public BrandProcessDef(long id, long brandId, long processId, int weekdayMask,
+                boolean worksOnPublicHoliday, int minHeadcount, int priority) {
+            this(id, brandId, processId, weekdayMask, worksOnPublicHoliday, minHeadcount,
+                    priority, null, null);
+        }
+
+        /** Human label used in validation and conflict text. */
+        public String label() {
+            String brand = brandName == null || brandName.isBlank()
+                    ? "Brand " + brandId : brandName;
+            String process = processName == null || processName.isBlank()
+                    ? "process " + processId : processName;
+            return brand + " / " + process;
+        }
 
         /** bit0 = Monday ... bit6 = Sunday */
         public boolean openOn(DayOfWeek dow) {

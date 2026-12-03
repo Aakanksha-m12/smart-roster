@@ -94,9 +94,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers("/error").permitAll()
-                        .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico",
-                                "/favicon.svg", "/icons.svg", "/manifest.webmanifest",
-                                "/robots.txt").permitAll()
+                        .requestMatchers("/", "/index.html", "/assets/**", "/fonts/**",
+                                "/favicon.ico", "/favicon.svg", "/icons.svg",
+                                "/manifest.webmanifest", "/robots.txt").permitAll()
                         .requestMatchers("/api/**").authenticated()
                         /*
                          * Deny by default. A new endpoint is closed until it is added to a
@@ -109,6 +109,13 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler))
                 .headers(headers -> headers
                         .frameOptions(frame -> frame.deny())
+                        .httpStrictTransportSecurity(hsts -> hsts
+                                .includeSubDomains(true)
+                                .maxAgeInSeconds(31_536_000))
+                        .referrerPolicy(referrer -> referrer.policy(
+                                org.springframework.security.web.header.writers
+                                        .ReferrerPolicyHeaderWriter.ReferrerPolicy
+                                        .STRICT_ORIGIN_WHEN_CROSS_ORIGIN))
                         .contentSecurityPolicy(csp -> csp.policyDirectives(
                                 "default-src 'self'; "
                                         + "img-src 'self' data:; "
@@ -118,7 +125,9 @@ public class SecurityConfig {
                                         + "font-src 'self' data:; "
                                         + "frame-ancestors 'none'; "
                                         + "base-uri 'self'; "
-                                        + "form-action 'self'")));
+                                        + "form-action 'self'"))
+                        .permissionsPolicy(permissions -> permissions.policy(
+                                "camera=(), microphone=(), geolocation=(), payment=()")));
 
         return http.build();
     }

@@ -119,6 +119,10 @@ public final class RosterState {
     }
 
     public void setBrand(int e, int d, long brandId) {
+        if (brand[e][d] != brandId) {
+            // A move to another brand invalidates any relief marker from the old cell.
+            relief[e][d] = false;
+        }
         brand[e][d] = brandId;
     }
 
@@ -172,6 +176,24 @@ public final class RosterState {
         return RestRules.streakBefore(carry[e], workingRow(e), d);
     }
 
+    /** Consecutive working days immediately after day d. */
+    public int streakAfter(int e, int d) {
+        int run = 0;
+        for (int i = d + 1; i < days.size() && brand[e][i] != 0; i++) {
+            run++;
+        }
+        return run;
+    }
+
+    /**
+     * True when giving this employee a brand on day d would create a run longer than the
+     * rest limit. Both sides matter: relief runs after the base assignment exists, so a
+     * day between two already-working stretches can bridge them into a seventh.
+     */
+    public boolean wouldExceedRun(int e, int d) {
+        return streakBefore(e, d) + 1 + streakAfter(e, d) > RestRules.MAX_CONSECUTIVE_DAYS;
+    }
+
     /** Longest run of consecutive working days for this employee, carry included. */
     public int longestRun(int e) {
         return RestRules.longestRun(carry[e], workingRow(e));
@@ -198,7 +220,8 @@ public final class RosterState {
     public int holidayShifts(int e) {
         int count = 0;
         for (int d = 0; d < days.size(); d++) {
-            if (brand[e][d] != 0 && grid.isHolidayForEmployee(employeeId(e), days.get(d))) {
+            long brandId = brand[e][d];
+            if (brandId != 0 && grid.holidayAppliesToBrand(brandId, days.get(d))) {
                 count++;
             }
         }

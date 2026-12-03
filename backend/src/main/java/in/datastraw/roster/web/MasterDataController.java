@@ -254,7 +254,12 @@ public class MasterDataController {
     }
 
     @GetMapping("/operating-calendars/{id}/impact")
-    @PreAuthorize("hasAnyRole('ADMIN','POD_LEAD')")
+    /*
+     * The impact is company-wide: it counts every brand-process on the calendar and every
+     * published working day, not just the caller's pod. Pod leads do not edit calendars, so
+     * only an administrator needs the number.
+     */
+    @PreAuthorize("hasRole('ADMIN')")
     public CalendarImpact calendarImpact(@PathVariable long id) {
         return commands.calendarImpact(id);
     }
@@ -282,6 +287,14 @@ public class MasterDataController {
     @PreAuthorize("hasRole('ADMIN')")
     public MasterData createEligibility(@Valid @RequestBody EligibilityRequest request) {
         commands.createEligibility(request);
+        return masterData.get();
+    }
+
+    @PutMapping("/eligibility/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public MasterData updateEligibility(@PathVariable long id,
+            @Valid @RequestBody EligibilityRequest request) {
+        commands.updateEligibility(id, request);
         return masterData.get();
     }
 

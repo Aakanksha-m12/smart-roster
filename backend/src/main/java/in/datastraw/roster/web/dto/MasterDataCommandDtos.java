@@ -77,7 +77,9 @@ public final class MasterDataCommandDtos {
     public record BrandProcessSettingsRequest(
             @Min(1) Integer minHeadcount,
             Integer priority,
-            Long operatingCalendarId) {
+            Long operatingCalendarId,
+            /** False stops new demand without deleting assignments or roster history. */
+            Boolean active) {
     }
 
     public record BrandProcessCreateRequest(

@@ -55,13 +55,58 @@ public final class AssignmentIndex {
         return false;
     }
 
+    /**
+     * PRIMARY and TRAINED count as independent coverage. SHADOW does not: a shadow
+     * observes, so treating them as a qualified owner would make coverage look better
+     * than it is. SHADOW is still available to suggestions as a learning slot.
+     */
     public boolean eligibleForProcess(long employeeId, long processId) {
         for (EngineInput.EligibilityDef e : eligibilityByEmployee.getOrDefault(employeeId, List.of())) {
-            if (e.processId() == processId) {
+            if (e.processId() == processId && countsAsCoverage(e.level())) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** True when the employee is linked to the process but only at SHADOW level. */
+    public boolean shadowOnlyForProcess(long employeeId, long processId) {
+        boolean shadow = false;
+        for (EngineInput.EligibilityDef e : eligibilityByEmployee.getOrDefault(employeeId, List.of())) {
+            if (e.processId() != processId) {
+                continue;
+            }
+            if (countsAsCoverage(e.level())) {
+                return false;
+            }
+            if ("SHADOW".equalsIgnoreCase(e.level())) {
+                shadow = true;
+            }
+        }
+        return shadow;
+    }
+
+    /** The strongest coverage level the employee holds for a process, or null. */
+    public String eligibilityLevel(long employeeId, long processId) {
+        String best = null;
+        for (EngineInput.EligibilityDef e : eligibilityByEmployee.getOrDefault(employeeId, List.of())) {
+            if (e.processId() != processId) {
+                continue;
+            }
+            if ("PRIMARY".equalsIgnoreCase(e.level())) {
+                return "PRIMARY";
+            }
+            if (countsAsCoverage(e.level())) {
+                best = "TRAINED";
+            } else if (best == null && "SHADOW".equalsIgnoreCase(e.level())) {
+                best = "SHADOW";
+            }
+        }
+        return best;
+    }
+
+    private static boolean countsAsCoverage(String level) {
+        return "PRIMARY".equalsIgnoreCase(level) || "TRAINED".equalsIgnoreCase(level);
     }
 
     public boolean canServeBrand(long employeeId, long brandId, LocalDate day, DemandGrid grid) {
@@ -107,7 +152,10 @@ public final class AssignmentIndex {
                 continue;
             }
             for (EngineInput.EligibilityDef e : eligibilityByProcess.getOrDefault(bp.processId(), List.of())) {
-                owners.add(e.employeeId());
+                // A SHADOW observer is not a second pair of hands.
+                if (countsAsCoverage(e.level())) {
+                    owners.add(e.employeeId());
+                }
             }
         }
         for (EngineInput.AssignmentDef a : byEmployee.values().stream().flatMap(List::stream).toList()) {

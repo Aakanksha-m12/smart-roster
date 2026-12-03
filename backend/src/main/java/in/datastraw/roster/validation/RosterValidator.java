@@ -79,6 +79,14 @@ public final class RosterValidator {
         Map<Long, Map<LocalDate, Integer>> covered = CoverageCounter.count(input, grid, cells);
 
         for (RosterPlan.Cell cell : cells) {
+            if (!employeesById.containsKey(cell.employeeId())) {
+                conflicts.add(Conflict.of(ConflictType.UNKNOWN_EMPLOYEE, cell.day(),
+                        cell.employeeId(), cell.brandProcessId(), 1,
+                        "Employee " + cell.employeeId() + " is not in master data but appears on "
+                                + cell.day(),
+                        "Remove the stale row or restore the employee"));
+                continue;
+            }
             if (cell.status() == DayStatus.CORRUPT) {
                 conflicts.add(Conflict.of(ConflictType.CORRUPT_DAY_STATUS, cell.day(),
                         cell.employeeId(), null, 1,
@@ -109,6 +117,19 @@ public final class RosterValidator {
                         name(cell.employeeId()) + " has no assignment for "
                                 + label(cell.brandProcessId()) + " on " + cell.day(),
                         "Assign the employee to this process or pick somebody who is assigned"));
+            }
+            /*
+             * Relief is a real authorisation claim, not an exemption from validation. The
+             * old check skipped this branch when relief was true, so an unqualified person
+             * (or a SHADOW-only observer) could be flagged as cover and publish.
+             */
+            if (cell.relief() && !canRelieve(cell.employeeId(), cell.brandProcessId(), cell.day())) {
+                conflicts.add(Conflict.of(ConflictType.UNAUTHORISED_BRAND_PROCESS, cell.day(),
+                        cell.employeeId(), cell.brandProcessId(), 1,
+                        name(cell.employeeId()) + " is marked as relief for "
+                                + label(cell.brandProcessId()) + " on " + cell.day()
+                                + " but is not PRIMARY/TRAINED for that process",
+                        "Pick an assigned owner or a PRIMARY/TRAINED backup"));
             }
             if (grid.required(cell.brandProcessId(), cell.day()) == 0) {
                 conflicts.add(Conflict.of(ConflictType.WORKING_ON_CLOSED_DAY, cell.day(),
@@ -181,6 +202,7 @@ public final class RosterValidator {
             Map<LocalDate, RosterPlan.Cell> cells = byEmployee.getOrDefault(employee.id(), Map.of());
             int carry = input.carryFor(employee.id());
             boolean[] working = new boolean[grid.days().size()];
+            boolean[] schedulable = policy.schedulable(employee, availability);
             int offs = 0;
             int missed = 0;
             int fixedMissed = 0;
@@ -195,7 +217,23 @@ public final class RosterValidator {
                     if (policy.countsPreferenceMiss(employee, day)) {
                         missed++;
                     }
-                    if (policy.isFixed(employee) && !policy.isPreferred(employee, day)) {
+                }
+            }
+
+            /*
+             * A FIXED weekday requires an off on every occurrence the person could
+             * actually work. Extra offs elsewhere are not a violation - a person with two
+             * weekly offs still gets their fixed Saturday and one flexible day. Counting
+             * every non-preferred off as a miss made a perfectly legal roster unpublishable.
+             */
+            if (policy.isFixed(employee)) {
+                for (int d = 0; d < grid.days().size(); d++) {
+                    LocalDate day = grid.days().get(d);
+                    if (!schedulable[d] || !policy.isPreferred(employee, day)) {
+                        continue;
+                    }
+                    RosterPlan.Cell cell = cells.get(day);
+                    if (cell == null || cell.status() != DayStatus.WEEKLY_OFF) {
                         fixedMissed++;
                     }
                 }
@@ -231,10 +269,10 @@ public final class RosterValidator {
                         "Shift these offs onto the preferred weekday where coverage allows"));
             }
             if (fixedMissed > 0) {
-                conflicts.add(new Conflict(ConflictType.OFF_PREFERENCE_MISS, Severity.HIGH, null,
+                conflicts.add(new Conflict(ConflictType.OFF_PREFERENCE_MISS, Severity.BLOCKER, null,
                         employee.id(), null, fixedMissed,
-                        employee.name() + " has a FIXED off preference but " + fixedMissed
-                                + " off(s) were moved away from " + employee.preferredOffDays(),
+                        employee.name() + " is missing " + fixedMissed + " fixed off day(s) on "
+                                + employee.preferredOffDays(),
                         "Restore the fixed day or change the preference to PREFERRED"));
             }
         }
@@ -252,7 +290,7 @@ public final class RosterValidator {
                 continue;
             }
             int d = grid.days().indexOf(cell.day());
-            if (d < 0) {
+            if (d < 0 || isBlocked(cell.employeeId(), cell.day())) {
                 continue;
             }
             byDay[d]++;
@@ -262,19 +300,24 @@ public final class RosterValidator {
                         .merge(d, 1, Integer::sum);
             }
         }
-        int companyLimit = input.offCaps().companyLimit(input.employees().size());
         for (int d = 0; d < byDay.length; d++) {
+            int companyLimit = input.offCaps().companyLimit(
+                    input.employees().size(), grid.days().get(d).getDayOfWeek());
             if (byDay[d] > companyLimit) {
                 conflicts.add(Conflict.of(ConflictType.OFF_CAP_EXCEEDED, grid.days().get(d), null,
                         null, byDay[d] - companyLimit,
                         byDay[d] + " people are on a weekly off on " + grid.days().get(d)
-                                + "; the company cap is " + companyLimit,
+                                + "; the company cap is " + companyLimit
+                                + (grid.days().get(d).getDayOfWeek().getValue() >= 6
+                                        ? " (weekend cap)" : ""),
                         "Stagger the offs or record why the cap cannot be met"));
             }
         }
         for (Map.Entry<Long, Map<Integer, Integer>> pod : byPod.entrySet()) {
-            int limit = input.offCaps().podLimit(podSize.getOrDefault(pod.getKey(), 1));
             for (Map.Entry<Integer, Integer> day : pod.getValue().entrySet()) {
+                int limit = input.offCaps().podLimit(
+                        podSize.getOrDefault(pod.getKey(), 1),
+                        grid.days().get(day.getKey()).getDayOfWeek());
                 if (day.getValue() > limit) {
                     conflicts.add(Conflict.of(ConflictType.OFF_CAP_EXCEEDED,
                             grid.days().get(day.getKey()), null, null,
@@ -338,12 +381,14 @@ public final class RosterValidator {
         return employee == null ? "Employee " + employeeId : employee.name();
     }
 
-    /** Human label using the brand and process ids, never the raw join id. */
+    /** Human label using the brand and process names, never the raw join id. */
     private String label(long brandProcessId) {
-        Long brandId = grid.brandOf(brandProcessId);
         EngineInput.BrandProcessDef bp = grid.brandProcess(brandProcessId);
-        String process = bp == null ? "process ?" : "process " + bp.processId();
-        return "brand " + (brandId == null ? "?" : brandId) + " / " + process;
+        if (bp != null) {
+            return bp.label();
+        }
+        Long brandId = grid.brandOf(brandProcessId);
+        return "brand " + (brandId == null ? "?" : brandId) + " / process ?";
     }
 
     private boolean isBlocked(long employeeId, LocalDate day) {
@@ -352,5 +397,19 @@ public final class RosterValidator {
 
     private boolean canServe(long employeeId, long brandProcessId, LocalDate day) {
         return assignments.assignedTo(employeeId, brandProcessId, day);
+    }
+
+    /**
+     * Relief must match the exact process and be open. Assigned owners are allowed through
+     * the normal branch; this branch is for a qualified backup covering a process they do
+     * not own. SHADOW-only links deliberately fail.
+     */
+    private boolean canRelieve(long employeeId, long brandProcessId, LocalDate day) {
+        Long brandId = grid.brandOf(brandProcessId);
+        if (brandId == null) {
+            return false;
+        }
+        return assignments.openCoverableProcesses(employeeId, brandId, day, grid)
+                .contains(brandProcessId);
     }
 }

@@ -98,7 +98,8 @@ public final class FeasibilityChecker {
             // Qualified people who are not assigned still make the floor more honest.
             for (EngineInput.BrandProcessDef bp : assignments.processesOfBrand(brandId)) {
                 for (EngineInput.EligibilityDef eligible : input.eligibility()) {
-                    if (eligible.processId() != bp.processId()) {
+                    if (eligible.processId() != bp.processId()
+                            || !countsAsCoverage(eligible.level())) {
                         continue;
                     }
                     EngineInput.EmployeeDef employee = employee(eligible.employeeId());
@@ -116,10 +117,10 @@ public final class FeasibilityChecker {
                     people.size(), structural));
 
             if (people.isEmpty() && requiredSlots > 0) {
-                warnings.add("Brand " + brandId + " has no assignee but requires "
+                warnings.add(brandLabel(brandId) + " has no assignee but requires "
                         + requiredSlots + " brand-days this month.");
             } else if (structural) {
-                warnings.add("Brand " + brandId + ": " + requiredSlots
+                warnings.add(brandLabel(brandId) + ": " + requiredSlots
                         + " brand-days required, " + capacity
                         + " available - structurally infeasible.");
             }
@@ -223,5 +224,19 @@ public final class FeasibilityChecker {
         boolean startsBeforeEnd = !a.effectiveFrom().isAfter(last);
         boolean endsAfterStart = a.effectiveTo() == null || !a.effectiveTo().isBefore(first);
         return startsBeforeEnd && endsAfterStart;
+    }
+
+    /** SHADOW observes; only PRIMARY and TRAINED provide independent capacity. */
+    private static boolean countsAsCoverage(String level) {
+        return "PRIMARY".equalsIgnoreCase(level) || "TRAINED".equalsIgnoreCase(level);
+    }
+
+    private String brandLabel(long brandId) {
+        for (EngineInput.BrandProcessDef bp : assignments.processesOfBrand(brandId)) {
+            if (bp.brandName() != null && !bp.brandName().isBlank()) {
+                return bp.brandName();
+            }
+        }
+        return "Brand " + brandId;
     }
 }

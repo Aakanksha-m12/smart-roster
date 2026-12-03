@@ -36,13 +36,28 @@ public final class RosterDtos {
             String podName,
             String roleTitle,
             String status,
+            String brands,
             String email,
             String employmentType,
             LocalDate joinedOn) {
 
         public EmployeeRow(Long id, String code, String fullName, Long podId, String podName,
                 String roleTitle, String status) {
-            this(id, code, fullName, podId, podName, roleTitle, status, null, null, null);
+            this(id, code, fullName, podId, podName, roleTitle, status, null, null, null, null);
+        }
+
+        /** Roster caller that also supplies the derived brand list. */
+        public EmployeeRow(Long id, String code, String fullName, Long podId, String podName,
+                String roleTitle, String status, String brands) {
+            this(id, code, fullName, podId, podName, roleTitle, status, brands, null, null, null);
+        }
+
+        /** Existing master-data caller without the derived brand list. */
+        public EmployeeRow(Long id, String code, String fullName, Long podId, String podName,
+                String roleTitle, String status, String email, String employmentType,
+                LocalDate joinedOn) {
+            this(id, code, fullName, podId, podName, roleTitle, status, null, email,
+                    employmentType, joinedOn);
         }
     }
 
@@ -57,7 +72,16 @@ public final class RosterDtos {
             Integer minHeadcount,
             Integer priority,
             String calendarCode,
-            String calendarName) {
+            String calendarName,
+            Boolean active) {
+
+        /** Existing callers that predate the demand on/off switch. */
+        public BrandProcessRow(Long id, Long brandId, String brandCode, String brandName,
+                Long processId, String processCode, String processName, Integer minHeadcount,
+                Integer priority, String calendarCode, String calendarName) {
+            this(id, brandId, brandCode, brandName, processId, processCode, processName,
+                    minHeadcount, priority, calendarCode, calendarName, Boolean.TRUE);
+        }
     }
 
     public record CellRow(

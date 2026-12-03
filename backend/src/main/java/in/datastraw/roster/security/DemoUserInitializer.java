@@ -13,7 +13,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 /**
- * Creates the four demonstration accounts on an empty app_user table.
+ * Creates the five demonstration accounts on an empty app_user table.
  *
  * The accounts are opt-in: {@code app.demo-users.enabled} is false in the base
  * configuration and only the local profile turns it on. Passwords come from the
@@ -57,6 +57,12 @@ public class DemoUserInitializer implements ApplicationRunner {
         String employee = resolve("DEMO_EMPLOYEE_PASSWORD", employeePassword, "employee@datastraw.in");
 
         insert("admin@datastraw.in", admin, "Priya Admin", "ADMIN", null, null);
+        /*
+         * A second administrator means a manager or employee-linked account always has
+         * someone else to decide their leave. Production creates its second admin through
+         * Accounts.
+         */
+        insert("admin2@datastraw.in", admin, "Nisha Admin", "ADMIN", null, null);
         insert("alpha.lead@datastraw.in", lead, "Rhea Nair", "POD_LEAD", 1L, 1L);
         insert("beta.lead@datastraw.in", lead, "Kabir Menon", "POD_LEAD", 2L, 2L);
         insert("employee@datastraw.in", employee, "Arjun Rao", "EMPLOYEE", 7L, 1L);

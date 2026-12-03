@@ -2,7 +2,9 @@ package in.datastraw.roster.service;
 
 import in.datastraw.roster.domain.Assignment;
 import in.datastraw.roster.domain.AvailabilityBlock;
+import in.datastraw.roster.domain.Brand;
 import in.datastraw.roster.domain.BrandProcess;
+import in.datastraw.roster.domain.BusinessProcess;
 import in.datastraw.roster.domain.CoverageOverride;
 import in.datastraw.roster.domain.Employee;
 import in.datastraw.roster.domain.LeaveRequest;
@@ -17,6 +19,8 @@ import in.datastraw.roster.engine.RestRules;
 import in.datastraw.roster.repository.AssignmentRepository;
 import in.datastraw.roster.repository.AvailabilityBlockRepository;
 import in.datastraw.roster.repository.BrandProcessRepository;
+import in.datastraw.roster.repository.BrandRepository;
+import in.datastraw.roster.repository.BusinessProcessRepository;
 import in.datastraw.roster.repository.CoverageOverrideRepository;
 import in.datastraw.roster.repository.EmployeeRepository;
 import in.datastraw.roster.repository.LeaveRequestRepository;
@@ -44,13 +48,15 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Database to engine input. No scheduling logic lives here.
  *
- * Two rules are enforced at this boundary because they are data rules, not algorithm
+ * Three rules are enforced at this boundary because they are data rules, not algorithm
  * rules:
  *
- *   1. Only ACTIVE employees with at least one assignment overlapping the month are
- *      rostered. Bench staff and unallocated pod leads are capacity, not cover; putting
- *      them in the plan would make every idle day look like a weekly off.
- *   2. Only APPROVED leave blocks a day. PENDING leave is visible to managers but must
+ *   1. Only ACTIVE employees are always rostered, even when they have no assignment
+ *      this month: the admin must be able to see every person and why they are idle.
+ *      BENCH staff join only when they hold an assignment overlapping the month.
+ *   2. Only brand-processes with {@code active = true} exist for the engine. A brand
+ *      that does not buy a process creates no demand and its assignments are ignored.
+ *   3. Only APPROVED leave blocks a day. PENDING leave is visible to managers but must
  *      not reduce capacity.
  *
  * The assembler is read-only, so it can be called from a report without opening a
@@ -61,6 +67,8 @@ public class EngineInputAssembler {
 
     private final EmployeeRepository employees;
     private final BrandProcessRepository brandProcesses;
+    private final BrandRepository brands;
+    private final BusinessProcessRepository processes;
     private final OperatingCalendarRepository calendars;
     private final AssignmentRepository assignments;
     private final WeeklyOffPolicyRepository policies;
@@ -73,9 +81,12 @@ public class EngineInputAssembler {
     private final JdbcTemplate jdbc;
     private final double companyOffShare;
     private final double podOffShare;
+    private final double weekendOffShare;
 
     public EngineInputAssembler(EmployeeRepository employees,
             BrandProcessRepository brandProcesses,
+            BrandRepository brands,
+            BusinessProcessRepository processes,
             OperatingCalendarRepository calendars,
             AssignmentRepository assignments,
             WeeklyOffPolicyRepository policies,
@@ -87,9 +98,12 @@ public class EngineInputAssembler {
             RosterDayRepository rosterDays,
             JdbcTemplate jdbc,
             @Value("${roster.off-caps.company-share:0.30}") double companyOffShare,
-            @Value("${roster.off-caps.pod-share:0.35}") double podOffShare) {
+            @Value("${roster.off-caps.pod-share:0.35}") double podOffShare,
+            @Value("${roster.off-caps.weekend-share:0.20}") double weekendOffShare) {
         this.employees = employees;
         this.brandProcesses = brandProcesses;
+        this.brands = brands;
+        this.processes = processes;
         this.calendars = calendars;
         this.assignments = assignments;
         this.policies = policies;
@@ -102,6 +116,7 @@ public class EngineInputAssembler {
         this.jdbc = jdbc;
         this.companyOffShare = companyOffShare;
         this.podOffShare = podOffShare;
+        this.weekendOffShare = weekendOffShare;
     }
 
     @Transactional(readOnly = true)
@@ -109,13 +124,35 @@ public class EngineInputAssembler {
         LocalDate first = month.atDay(1);
         LocalDate last = month.atEndOfMonth();
 
-        List<BrandProcess> bps = brandProcesses.findAllByOrderByIdAsc();
+        /*
+         * Only an active brand-process creates demand. A brand that does not buy a
+         * process is marked inactive in master data, so its ACC/NDR row stops appearing
+         * in coverage instead of looking like a permanent gap.
+         */
+        List<BrandProcess> bps = brandProcesses.findAllByOrderByIdAsc().stream()
+                .filter(bp -> Boolean.TRUE.equals(bp.getActive()))
+                .toList();
+        Set<Long> activeBrandProcessIds = new HashSet<>();
+        for (BrandProcess bp : bps) {
+            activeBrandProcessIds.add(bp.getId());
+        }
+        Map<Long, String> brandNameById = new HashMap<>();
+        for (Brand brand : brands.findAllByOrderByIdAsc()) {
+            brandNameById.put(brand.getId(), brand.getName());
+        }
+        Map<Long, String> processNameById = new HashMap<>();
+        for (BusinessProcess process : processes.findAllByOrderByIdAsc()) {
+            processNameById.put(process.getId(), process.getName());
+        }
+
         Map<Long, OperatingCalendar> calendarById = new HashMap<>();
         for (OperatingCalendar calendar : calendars.findAllByOrderByIdAsc()) {
             calendarById.put(calendar.getId(), calendar);
         }
 
-        List<Assignment> monthAssignments = assignments.findOverlapping(first, last);
+        List<Assignment> monthAssignments = assignments.findOverlapping(first, last).stream()
+                .filter(a -> activeBrandProcessIds.contains(a.getBrandProcessId()))
+                .toList();
         Set<Long> assignedEmployeeIds = new HashSet<>();
         for (Assignment assignment : monthAssignments) {
             assignedEmployeeIds.add(assignment.getEmployeeId());
@@ -139,15 +176,23 @@ public class EngineInputAssembler {
                     eligibleEmployeeIds.add(employeeId);
                 });
 
+        /*
+         * Every ACTIVE employee appears in the company roster, even with no assignment,
+         * so an operations manager can see the whole team in one place. BENCH staff join
+         * only when they hold an assignment this month (for example the December bench
+         * cover); an unassigned bench person is not part of the team plan.
+         */
         List<Employee> rostered = new ArrayList<>();
         Set<Long> included = new HashSet<>();
-        for (String status : List.of("ACTIVE", "BENCH")) {
-            for (Employee employee : employees.findByStatusOrderByIdAsc(status)) {
-                if ((assignedEmployeeIds.contains(employee.getId())
-                        || eligibleEmployeeIds.contains(employee.getId()))
-                        && included.add(employee.getId())) {
-                    rostered.add(employee);
-                }
+        for (Employee employee : employees.findByStatusOrderByIdAsc("ACTIVE")) {
+            if (included.add(employee.getId())) {
+                rostered.add(employee);
+            }
+        }
+        for (Employee employee : employees.findByStatusOrderByIdAsc("BENCH")) {
+            if (assignedEmployeeIds.contains(employee.getId())
+                    && included.add(employee.getId())) {
+                rostered.add(employee);
             }
         }
 
@@ -171,12 +216,25 @@ public class EngineInputAssembler {
                     calendar.getWeekdayMask(),
                     Boolean.TRUE.equals(calendar.getWorksOnPublicHoliday()),
                     bp.getMinHeadcount(),
-                    bp.getPriority()));
+                    bp.getPriority(),
+                    brandNameById.get(bp.getBrandId()),
+                    processNameById.get(bp.getProcessId())));
         }
 
         List<EngineInput.EmployeeDef> employeeDefs = new ArrayList<>();
         for (Employee employee : rostered) {
             WeeklyOffPolicy policy = policyByEmployee.get(employee.getId());
+            EngineInput.OffPreference preference = policy == null
+                    ? EngineInput.OffPreference.FLEXIBLE
+                    : EngineInput.OffPreference.valueOf(policy.getPolicy());
+            /*
+             * FLEXIBLE means "I do not mind which weekday". Keeping the stored preferred
+             * days on a FLEXIBLE employee made the placer and the UI behave as if Sunday
+             * were a real preference, which is the phantom bias the review found.
+             */
+            Set<DayOfWeek> preferred = preference == EngineInput.OffPreference.FLEXIBLE
+                    ? Set.of()
+                    : policy == null ? Set.of(DayOfWeek.SUNDAY) : parseDays(policy.getPreferredDays());
             employeeDefs.add(new EngineInput.EmployeeDef(
                     employee.getId(),
                     employee.getFullName(),
@@ -185,10 +243,8 @@ public class EngineInputAssembler {
                             ? EngineInput.WeeklyOffRule.ROLLING_7
                             : EngineInput.WeeklyOffRule.valueOf(policy.getRule()),
                     policy == null ? 1 : policy.getOffsPerWeek(),
-                    policy == null ? Set.of(DayOfWeek.SUNDAY) : parseDays(policy.getPreferredDays()),
-                    policy == null
-                            ? EngineInput.OffPreference.FLEXIBLE
-                            : EngineInput.OffPreference.valueOf(policy.getPolicy())));
+                    preferred,
+                    preference));
         }
 
         List<EngineInput.AssignmentDef> assignmentDefs = new ArrayList<>();
@@ -254,7 +310,7 @@ public class EngineInputAssembler {
                 EngineInput.ScoringWeights.defaults(),
                 seed,
                 trailingRuns(month),
-                new OffCaps(companyOffShare, podOffShare),
+                new OffCaps(companyOffShare, podOffShare, weekendOffShare),
                 boundaryCredits(month),
                 eligibilityDefs);
     }

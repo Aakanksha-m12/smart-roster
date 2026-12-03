@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -23,11 +24,15 @@ public class AuditService {
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
     private final CurrentUserService currentUsers;
+    private final boolean trustForwardedHeaders;
 
-    public AuditService(JdbcTemplate jdbc, ObjectMapper objectMapper, CurrentUserService currentUsers) {
+    public AuditService(JdbcTemplate jdbc, ObjectMapper objectMapper,
+            CurrentUserService currentUsers,
+            @Value("${app.security.trust-forwarded-headers:false}") boolean trustForwardedHeaders) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.currentUsers = currentUsers;
+        this.trustForwardedHeaders = trustForwardedHeaders;
     }
 
     public void record(String action, String entityType, Object entityId, Map<String, Object> detail) {
@@ -67,10 +72,17 @@ public class AuditService {
             return null;
         }
         HttpServletRequest request = attributes.getRequest();
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            String first = forwarded.split(",")[0].trim();
-            return truncate(first, 45);
+        /*
+         * Only trust the header when a known proxy is in front of the app. Otherwise a
+         * caller can write any address it likes into the audit trail, which defeats the
+         * point of recording one.
+         */
+        if (trustForwardedHeaders) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                String first = forwarded.split(",")[0].trim();
+                return truncate(first, 45);
+            }
         }
         return truncate(request.getRemoteAddr(), 45);
     }

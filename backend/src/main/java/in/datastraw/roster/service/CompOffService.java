@@ -76,6 +76,19 @@ public class CompOffService {
             employees.put(employee.id(), employee);
         }
 
+        /*
+         * The first ISO week can start in the previous month. If that month has no roster,
+         * the part of the week before the 1st is unobservable: we cannot prove the person
+         * did not already take their weekly off. Crediting weekend work in that partial
+         * week would invent a comp-off. It is safer to skip it and let a real previous
+         * roster (or a manager) supply the missing rest days.
+         */
+        String firstWeek = RestRules.isoWeekKey(month.atDay(1));
+        boolean partialFirstWeek = month.atDay(1).getDayOfWeek() != java.time.DayOfWeek.MONDAY;
+        boolean previousMonthRostered = !rosters
+                .findByRosterMonthOrderByVersionDesc(month.minusMonths(1).toString())
+                .isEmpty();
+
         List<RosterDay> rows = rosterDays.findByRosterIdOrderByEmployeeIdAscDayAsc(rosterId);
         Map<String, Integer> offsPerWeek = new HashMap<>();
         for (RosterDay row : rows) {
@@ -96,13 +109,17 @@ public class CompOffService {
             }
             LocalDate day = row.getDay();
             String note;
-            if (earnsHoliday && grid.isHolidayForEmployee(employee.id(), day)) {
+            if (earnsHoliday && workedOnHoliday(grid, row)) {
                 note = "Worked on a public holiday";
-            } else if (earnsWeeklyOff
-                    && employee.preferredOffDays().contains(day.getDayOfWeek())
-                    && offsPerWeek.getOrDefault(
-                            employee.id() + "|" + RestRules.isoWeekKey(day), 0)
-                            < employee.offsPerWeek()) {
+            } else if (earnsWeeklyOff && isWeeklyOffDay(employee, day)) {
+                String week = RestRules.isoWeekKey(day);
+                boolean firstWeekDay = firstWeek.equals(week);
+                int observedOffs = offsPerWeek.getOrDefault(employee.id() + "|" + week, 0)
+                        + (firstWeekDay ? input.boundaryCreditsFor(employee.id()) : 0);
+                if (!canCreditWeeklyOffWork(firstWeekDay, partialFirstWeek,
+                        previousMonthRostered, observedOffs, employee.offsPerWeek())) {
+                    continue;
+                }
                 note = "Worked on a weekly off";
             } else {
                 continue;
@@ -116,6 +133,50 @@ public class CompOffService {
             credited += inserted;
         }
         return credited;
+    }
+
+    /**
+     * Whether a working day can earn weekly-off comp-off.
+     *
+     * <p>{@code observedOffs} already includes rest days carried from the previous roster
+     * for the first ISO week. When that first week straddles a month boundary and the
+     * previous month was never rostered, the entitlement is unknowable, so no credit is
+     * granted. Otherwise a credit is earned only when the week still has fewer offs than
+     * the employee is entitled to.
+     */
+    static boolean canCreditWeeklyOffWork(boolean firstWeekDay, boolean partialFirstWeek,
+            boolean previousMonthRostered, int observedOffs, int requiredOffs) {
+        if (firstWeekDay && partialFirstWeek && !previousMonthRostered) {
+            return false;
+        }
+        return observedOffs < requiredOffs;
+    }
+
+    /**
+     * A day that can earn weekly-off comp-off: a preferred off weekday for a FIXED or
+     * PREFERRED employee, or a weekend day for a FLEXIBLE employee (who has no fixed
+     * preferred day but still rests at the weekend). Without this fallback the old code
+     * silently never credited the flexible half of the team.
+     */
+    private static boolean isWeeklyOffDay(EngineInput.EmployeeDef employee, LocalDate day) {
+        if (employee.preferredOffDays().contains(day.getDayOfWeek())) {
+            return true;
+        }
+        return employee.flexible()
+                && (day.getDayOfWeek() == java.time.DayOfWeek.SATURDAY
+                        || day.getDayOfWeek() == java.time.DayOfWeek.SUNDAY);
+    }
+
+    /**
+     * Only the brand actually worked decides holiday pay. A company holiday that closes
+     * one brand must not credit somebody who spent the day on a different, open brand.
+     */
+    private static boolean workedOnHoliday(DemandGrid grid, RosterDay row) {
+        if (row.getBrandProcessId() == null) {
+            return false;
+        }
+        EngineInput.BrandProcessDef bp = grid.brandProcess(row.getBrandProcessId());
+        return bp != null && grid.holidayAppliesToBrand(bp.brandId(), row.getDay());
     }
 
     /** Marks credits whose expiry has passed. Safe to call on any read. */

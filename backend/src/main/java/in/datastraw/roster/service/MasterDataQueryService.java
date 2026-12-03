@@ -113,9 +113,23 @@ public class MasterDataQueryService {
         return new EmployeeRow(employee.getId(), employee.getCode(), employee.getFullName(),
                 employee.getPodId(), pod == null ? null : pod.getName(),
                 employee.getRoleTitle(), employee.getStatus(),
+                brandsFor(employee.getId(), snapshot),
                 includeContact ? employee.getEmail() : null,
                 includeContact ? employee.getEmploymentType() : null,
                 includeContact ? employee.getJoinedOn() : null);
+    }
+
+    private static String brandsFor(long employeeId, MasterDataLookup.Snapshot snapshot) {
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        for (Assignment assignment : snapshot.assignmentsByEmployee()
+                .getOrDefault(employeeId, List.of())) {
+            BrandProcess bp = snapshot.brandProcessById().get(assignment.getBrandProcessId());
+            Brand brand = bp == null ? null : snapshot.brandById().get(bp.getBrandId());
+            if (brand != null) {
+                names.add(brand.getName());
+            }
+        }
+        return names.isEmpty() ? null : String.join(", ", names);
     }
 
     private static BrandProcessRow toBrandProcessRow(BrandProcess bp,
@@ -134,6 +148,7 @@ public class MasterDataQueryService {
                 bp.getMinHeadcount(),
                 bp.getPriority(),
                 calendar == null ? null : calendar.getCode(),
-                calendar == null ? null : calendar.getName());
+                calendar == null ? null : calendar.getName(),
+                bp.getActive());
     }
 }

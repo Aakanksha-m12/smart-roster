@@ -37,6 +37,10 @@ public class BrandProcess {
     @Column(nullable = false)
     private Integer priority;
 
+    /** False when the brand does not buy this process; demand is not created for it. */
+    @Column(nullable = false)
+    private Boolean active;
+
     protected BrandProcess() {
     }
 
@@ -62,5 +66,9 @@ public class BrandProcess {
 
     public Integer getPriority() {
         return priority;
+    }
+
+    public Boolean getActive() {
+        return active;
     }
 }

@@ -151,6 +151,18 @@ public class AuthController {
                 set password_hash = ?, must_change_password = false
                 where id = ?
                 """, passwordEncoder.encode(request.newPassword()), user.getId());
+        /*
+         * A password change must evict sessions that were opened with the old password.
+         * The current session is kept because the caller is still using it; every other
+         * SESSION_ID for this principal is deleted from Spring Session's table.
+         */
+        HttpSession currentSession = httpRequest.getSession(false);
+        if (currentSession != null) {
+            jdbc.update("""
+                    delete from SPRING_SESSION
+                    where PRINCIPAL_NAME = ? and SESSION_ID <> ?
+                    """, user.getEmail(), currentSession.getId());
+        }
         audit.record("PASSWORD_CHANGED", "app_user", user.getId(), Map.of("email", user.getEmail()));
 
         /*

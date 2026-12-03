@@ -55,6 +55,7 @@ class SecurityIT {
     private static final YearMonth APRIL_MONTH = YearMonth.of(2026, 4);
 
     private static final String ADMIN = "admin@datastraw.in";
+    private static final String SECOND_ADMIN = "admin2@datastraw.in";
     private static final String ADMIN_PASSWORD = "Admin@12345";
     private static final String ALPHA_LEAD = "alpha.lead@datastraw.in";
     private static final String POD_LEAD_PASSWORD = "PodLead@12345";
@@ -103,9 +104,12 @@ class SecurityIT {
         Client admin = login(ADMIN, ADMIN_PASSWORD);
         JsonNode view = getJson(admin, "/api/rosters/" + APRIL);
 
-        assertThat(view.get("employees").size()).isEqualTo(34);
+        assertThat(view.get("employees").size())
+                .as("all 33 ACTIVE employees are rostered; the BENCH employee only joins "
+                        + "when assigned this month")
+                .isEqualTo(33);
         assertThat(view.get("days").size()).isEqualTo(30);
-        assertThat(view.get("cells").size()).isEqualTo(34 * 30);
+        assertThat(view.get("cells").size()).isEqualTo(33 * 30);
         assertThat(view.get("coverage").get("required").asInt()).isPositive();
     }
 
@@ -240,7 +244,9 @@ class SecurityIT {
                                 .param("acknowledgeGaps", "true")
                                 .param("reason", "May coverage shortfall accepted by the test"), admin))
                 .andReturn();
-        assertThat(accepted.getResponse().getStatus()).isEqualTo(200);
+        assertThat(accepted.getResponse().getStatus())
+                .as(accepted.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .isEqualTo(200);
         JsonNode body = objectMapper.readTree(
                 accepted.getResponse().getContentAsString(StandardCharsets.UTF_8));
         assertThat(body.get("status").asText()).isEqualTo("PUBLISHED");
@@ -294,6 +300,199 @@ class SecurityIT {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"status\":\"APPROVED\"}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void podLeadDiffHidesAnotherPodsChangesAndCoverage() throws Exception {
+        YearMonth september = YearMonth.of(2026, 9);
+        pipeline.generateAndPersist(september, 20260901L);
+        pipeline.generateAndPersist(september, 20260902L);
+
+        Client admin = login(ADMIN, ADMIN_PASSWORD);
+        JsonNode betaView = getJson(admin, "/api/rosters/2026-09?version=2");
+        int rowVersion = betaView.get("rowVersion").asInt();
+        JsonNode betaCell = null;
+        for (JsonNode cell : betaView.get("cells")) {
+            if (cell.get("employeeId").asLong() == 12L
+                    && "WORKING".equals(cell.get("status").asText())) {
+                betaCell = cell;
+                break;
+            }
+        }
+        assertThat(betaCell).as("a working Beta cell to change").isNotNull();
+        MvcResult edit = patchCell(admin, "2026-09", 2, 12L,
+                betaCell.get("day").asText(), "WEEKLY_OFF", null, rowVersion);
+        assertThat(edit.getResponse().getStatus()).isEqualTo(200);
+
+        Client alphaLead = login(ALPHA_LEAD, POD_LEAD_PASSWORD);
+        JsonNode scoped = getJson(alphaLead,
+                "/api/rosters/2026-09/diff?fromVersion=1&toVersion=2");
+        for (JsonNode change : scoped.get("changes")) {
+            assertThat(change.get("employeeId").asLong())
+                    .as("a pod lead must not see another pod's changed cell")
+                    .isIn(1L, 7L, 8L, 9L, 10L, 11L);
+        }
+
+        JsonNode companyWide = getJson(admin,
+                "/api/rosters/2026-09/diff?fromVersion=1&toVersion=2");
+        boolean adminSeesTheChange = false;
+        for (JsonNode change : companyWide.get("changes")) {
+            if (change.get("employeeId").asLong() == 12L
+                    && betaCell.get("day").asText().equals(change.get("day").asText())) {
+                adminSeesTheChange = true;
+            }
+        }
+        assertThat(adminSeesTheChange)
+                .as("the Beta change exists and is visible to the company-wide role")
+                .isTrue();
+        assertThat(scoped.get("beforeCoverage").get("required").asInt())
+                .as("coverage totals are rebuilt from the caller's visible rows")
+                .isLessThan(companyWide.get("beforeCoverage").get("required").asInt());
+    }
+
+    @Test
+    void onlyAnAdminCanManageAccounts() throws Exception {
+        Client employee = login(EMPLOYEE, EMPLOYEE_PASSWORD);
+        mockMvc.perform(withSession(get("/api/accounts"), employee))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(withSession(post("/api/accounts"), employee)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"escalate@datastraw.in\","
+                                + "\"displayName\":\"Escalate\",\"role\":\"ADMIN\"}"))
+                .andExpect(status().isForbidden());
+
+        Client alphaLead = login(ALPHA_LEAD, POD_LEAD_PASSWORD);
+        mockMvc.perform(withSession(get("/api/accounts"), alphaLead))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void adminProvisionsAnAccountThatMustChangeItsPassword() throws Exception {
+        Client admin = login(ADMIN, ADMIN_PASSWORD);
+        MvcResult created = mockMvc.perform(withSession(post("/api/accounts"), admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"zoya.login@datastraw.in\","
+                                + "\"displayName\":\"Zoya Sheikh\",\"role\":\"EMPLOYEE\","
+                                + "\"employeeId\":33}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        JsonNode body = objectMapper.readTree(
+                created.getResponse().getContentAsString(StandardCharsets.UTF_8));
+        String temporaryPassword = body.get("temporaryPassword").asText();
+        assertThat(temporaryPassword).as("a generated temporary password").isNotBlank();
+        assertThat(body.get("account").get("mustChangePassword").asBoolean()).isTrue();
+
+        // The temporary credential is usable only to reach the change-password endpoint.
+        Client provisioned = login("zoya.login@datastraw.in", temporaryPassword);
+        mockMvc.perform(withSession(get("/api/rosters/" + APRIL), provisioned))
+                .andExpect(status().isForbidden());
+
+        // One login per employee.
+        mockMvc.perform(withSession(post("/api/accounts"), admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"zoya.second@datastraw.in\","
+                                + "\"displayName\":\"Zoya Again\",\"role\":\"EMPLOYEE\","
+                                + "\"employeeId\":33}"))
+                .andExpect(status().isConflict());
+
+        // An administrator cannot disable the account they are using.
+        JsonNode accounts = getJson(admin, "/api/accounts");
+        long adminId = 0;
+        for (JsonNode account : accounts) {
+            if (ADMIN.equals(account.get("email").asText())) {
+                adminId = account.get("id").asLong();
+            }
+        }
+        assertThat(adminId).isPositive();
+        mockMvc.perform(withSession(patch("/api/accounts/" + adminId), admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\":\"Priya Admin\",\"role\":\"ADMIN\","
+                                + "\"enabled\":false}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void employeeAvailabilityIsSelfServiceOnly() throws Exception {
+        Client employee = login(EMPLOYEE, EMPLOYEE_PASSWORD);
+        MvcResult own = mockMvc.perform(withSession(post("/api/availability"), employee)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fromDate\":\"2027-02-10\",\"toDate\":\"2027-02-11\","
+                                + "\"kind\":\"TRAINING\",\"note\":\"self-service test\"}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        assertThat(objectMapper.readTree(
+                        own.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .get("block").get("employeeId").asLong()).isEqualTo(7L);
+
+        // Employee 8 is in the same pod but still outside an employee's own scope.
+        mockMvc.perform(withSession(post("/api/availability"), employee)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeId\":8,\"fromDate\":\"2027-02-12\","
+                                + "\"toDate\":\"2027-02-12\",\"kind\":\"PERSONAL\"}"))
+                .andExpect(status().isForbidden());
+
+        JsonNode list = getJson(employee, "/api/availability?month=2027-02");
+        assertThat(list.size()).isEqualTo(1);
+        assertThat(list.get(0).get("employeeId").asLong()).isEqualTo(7L);
+    }
+
+    @Test
+    void podLeadCanBlockOwnPodButNotAnotherPod() throws Exception {
+        Client alphaLead = login(ALPHA_LEAD, POD_LEAD_PASSWORD);
+        mockMvc.perform(withSession(post("/api/availability/preview"), alphaLead)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeId\":8,\"fromDate\":\"2027-03-08\","
+                                + "\"toDate\":\"2027-03-09\",\"kind\":\"MEETING\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(withSession(post("/api/availability"), alphaLead)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeId\":8,\"fromDate\":\"2027-03-08\","
+                                + "\"toDate\":\"2027-03-09\",\"kind\":\"MEETING\"}"))
+                .andExpect(status().isCreated());
+
+        // Employee 13 is in Beta's pod.
+        mockMvc.perform(withSession(post("/api/availability"), alphaLead)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeId\":13,\"fromDate\":\"2027-03-10\","
+                                + "\"toDate\":\"2027-03-10\",\"kind\":\"MEETING\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void nobodyCanDecideTheirOwnLeaveButSecondAdminCan() throws Exception {
+        Client alphaLead = login(ALPHA_LEAD, POD_LEAD_PASSWORD);
+
+        // Employee 1 is the Alpha pod lead who is logged in here.
+        String body = "{\"employeeId\":1,\"leaveType\":\"ANNUAL\","
+                + "\"fromDate\":\"2026-09-14\",\"toDate\":\"2026-09-15\","
+                + "\"reason\":\"self-approval regression\"}";
+        MvcResult created = mockMvc.perform(withSession(post("/api/leave"), alphaLead)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long leaveId = objectMapper.readTree(
+                        created.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .get("id").asLong();
+
+        mockMvc.perform(withSession(patch("/api/leave/" + leaveId), alphaLead)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"APPROVED\",\"note\":\"self\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "cannot decide your own leave")));
+
+        Client secondAdmin = login(SECOND_ADMIN, ADMIN_PASSWORD);
+        MvcResult decided = mockMvc.perform(withSession(
+                        patch("/api/leave/" + leaveId), secondAdmin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"APPROVED\",\"note\":\"approved by second admin\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(objectMapper.readTree(
+                        decided.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .get("leave").get("status").asText()).isEqualTo("APPROVED");
     }
 
     /**
