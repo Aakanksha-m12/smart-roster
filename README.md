@@ -702,98 +702,80 @@ These are deliberate, documented trade-offs rather than hidden behaviour.
 
 ## 13. Assessment reasoning - eight answers
 
-The questions below are answered from the implementation, not from a slide deck.
+**1. How did you model employees, brands, processes, pods, and their relationships?**
+A `pod` owns `employee` rows. A `brand` buys a `process` through `brand_process`, which
+carries the operating calendar, minimum headcount, priority and an `active` demand flag.
+An `employee` is linked to a brand-process by `assignment` (allocation %, primary flag,
+effective dates) and by `employee_eligibility` (`PRIMARY` / `TRAINED` / `SHADOW`).
+Weekly-off policy, leave, availability blocks, holidays and coverage overrides are
+separate tables. A `roster` owns `roster_day` (one employee-day) and `roster_coverage`
+(required/covered/deficit per brand-process per day). Foreign keys and service-level
+scope guards keep pod and employee access honest.
 
-**1. How does the scheduler decide who is off, and why that order?**
-Offs are placed before any brand assignment, most-constrained-first. A sole owner of an
-open process is protected more than a person with a backup. The placer uses a dynamic
-program over the month: each candidate off is charged for the coverage it destroys per
-brand-process, for pushing the company or pod over the daily cap (lower on weekends), and
-for removing a working day. A FIXED weekday is a hard filter; if the calendar cannot
-provide enough fixed days, the validator reports the miss instead of silently moving it.
-Placement before assignment matters because an off chosen after the fact would either
-break the rest rule or look like a coverage bug.
+**2. How does your system generate a roster and determine whether it satisfies the required constraints?**
+It assembles an immutable `EngineInput` snapshot, expands each brand-process calendar into
+daily demand (`DemandGrid`), proves which gaps are structural (`FeasibilityChecker`), places
+weekly offs first with a dynamic program (`OffPlacer`), fills each brand-day with qualified
+people (`DayAssigner`), adds qualified relief (`ReliefAssigner`), and improves the plan with
+a seeded local search. After persistence, `RosterValidator` re-derives every hard rule from
+the saved plan - six-day rest, ISO-week rest, FIXED offs, leave/availability, closed days,
+minimum headcount, authorised processes, valid cells and comp-off credit - and coverage is
+recomputed. Hard violations block publish; soft warnings are reported.
 
-**2. How is coverage counted, and why is that the honest number?**
-Coverage is counted once per brand-day: a person working brand B credits every open
-process of B they are assigned to. The old model counted the same person once per process,
-which inflated both coverage and the apparent size of the team. `required`, `covered` and
-`deficit` are persisted per brand-process per day and rebuilt on every change. If 11 are
-needed and 9 are on, the report says 9 covered and 2 short - it never rounds up.
+**3. How did you handle the difference between single-resource brands and brands with multiple employees?**
+Coverage is counted per brand-day: a person working a brand covers every open process of
+that brand they are assigned to. A single-resource brand is therefore covered while its
+owner works, and has a genuine gap when the owner is off, on leave or the brand is closed.
+`FeasibilityChecker` labels that gap structural and names the cause; the system does not
+invent cover. Multi-employee brands pool everyone qualified, and relief can add a trained
+idle person without changing master data. The demo deliberately seeds single-owner brands
+and a two-person brand (Nordic Home, minimum 2) so the difference is visible.
 
-**3. Why can a roster with gaps still be published?**
-Because some gaps are a business decision, not a bug. A brand with one trained person
-will be short when that person rests. The integrity blockers (rest, leave, closed days,
-missing cells, unauthorised assignment, FIXED misses) always block publish. Coverage
-gaps block too unless an administrator explicitly acknowledges them with a written
-reason, and that acknowledgement is audited with the count. Hiding the gap would be
-worse than accepting it visibly.
+**4. What happens when an employee manages all processes for a brand but is unavailable on a required working day?**
+The day's demand is uncovered. Approved leave and availability blocks are never rostered;
+the engine records the gap per brand-process with the cause (weekly off, leave, availability,
+closed day). The gap is a publish blocker unless an administrator explicitly acknowledges it
+with a written reason, and the acknowledgement and count are audited. If another qualified
+person is idle, `ReliefAssigner` can cover it; if not, the honest answer is a gap. The
+operational fix is to train a backup, add a person, or change the brand's minimum headcount -
+not to silently reassign an unqualified person.
 
-**4. How do you stop a brand that does not buy a process from creating demand?**
-`brand_process.active` is an explicit opt-in flag. Inactive brand-processes are filtered
-out when the engine input is assembled, their assignments are excluded from demand, and
-their coverage rows are not rebuilt. They are not deleted, so history, assignments and
-past rosters remain intact. The Master Data screen exposes the flag as a Demand toggle.
+**5. How does your system handle conflicting requirements or insufficient staffing?**
+It separates integrity blockers from business risk. Rest, leave, closed-day work, missing
+cells, unauthorised assignments and missing FIXED offs are hard blockers that cannot be
+published past. Coverage gaps are acknowledgeable only with `acknowledgeGaps=true` and a
+written reason; the reason and count are audited. The headline caps each brand-process at
+its requirement, so `covered + deficit = required` and overstaffing one process cannot hide
+a gap in another. Resource contention and off-cap pressure are reported as soft warnings
+with a suggested fix.
 
-**5. How are weekends treated differently?**
-Saturday and Sunday carry the highest customer volume, so the daily off cap is separate
-and lower: 30% company / 35% pod on weekdays, 20% on weekends by default. Both the placer
-and the validator use the same `OffCaps` type, so generation and inspection cannot
-disagree. The shares are environment variables, not constants.
+**6. Which parts of the process did you automate, and which did you leave under human control? Why?**
+Automated: demand expansion, weekly-off placement, brand-day assignment, relief, local
+search, validation, coverage, comp-off credits, exports and the audit trail. Human: master
+data (brands, processes, calendars, assignments, eligibility, minimums), leave and
+availability decisions, the demand on/off flag, accepting a coverage gap, publishing,
+manual cell edits/repair and account provisioning. The split is deliberate: the rules are
+deterministic and auditable, but changing a minimum, accepting a gap or approving leave is
+an accountable business decision that should not be hidden in an algorithm.
 
-**6. How do you know the roster is deterministic and correct?**
-The engine takes a seed and an iteration cap; the only randomness is one `Random`
-instance, and no move is accepted on a tie. The tests generate the same month twice and
-compare every cell and the score. Correctness is checked by re-deriving every rule from
-the persisted plan, not by trusting the generator's own bookkeeping. The validator,
-repair, exports and UI all call the same `CoverageCounter`, `RestRules` and `OffPolicy`.
+**7. If the company doubled its team and brand count, what would you change about your solution?**
+The rules stay the same; the bottlenecks are snapshot size and the local search. I would
+generate per pod or brand in parallel, persist coverage incrementally, cache the engine
+snapshot, add bulk master-data import, paginate/virtualise the grid, and move generation to
+an async job with progress instead of a synchronous request. Indexes and the brand-day
+coverage model already scale linearly; the first change is async generation with a job
+status, then per-pod partitioning.
 
-**7. What was the hardest bug you found, and how did you fix it?**
-Four, all in the rules rather than the UI. First, the off placer could place **zero** offs
-for a FIXED employee: the target was the plain rest minimum (four), but a month with five
-Sundays needs five offs, so the strict fixed-day filter had no feasible path. The fix grows
-the target to the number of fixed days the calendar offers. Second, the validator counted
-every off that was not on the fixed weekday as a violation, so a person with two weekly offs
-was blocked even though their fixed Saturday was correct. The fix checks that every
-schedulable fixed day has an off, and allows extra rest days elsewhere. Third - and the most
-expensive in data - `DemandGrid.isHolidayForEmployee` inverted the holiday test, so a brand
-that stays open on public holidays looked like a holiday on **every** day. Publishing March
-silently created 101 comp-off credits, almost all on ordinary days. The function now tests
-whether the holiday actually closes every normally-open assigned process, and comp-off is
-credited only when the brand that was actually worked has a holiday. A regression test locks
-the ordinary-day case in place. Fourth, weekly-off comp-off was credited across an
-unobservable month boundary: a month starting mid-week has a partial first ISO week, and
-without the previous roster the system cannot prove the person had not already taken their
-weekly off. That is now skipped, and a real previous roster contributes its boundary rest
-days instead. Both ledger bugs were found by inspecting the audit trail after publish, not
-by the UI, which is exactly why the ledger and the audit trail matter.
-
-**8. What would you do next with more time?**
-Feed locked cells into the local search as hard constraints; add employment-type and
-allocation-aware capacity; add state-level holiday calendars; add a comp-off ledger check
-for any row that bypasses the API; add an eligibility screen; and replace the demo
-single-owner brands with a realistic training matrix. The first two change scheduling
-quality; the rest close audit and UX gaps.
+**8. If you had one additional week to work on this, what would you improve first?**
+Feed locked cells into the local search as hard constraints (today repair preserves them but
+the search does not), then add employment-type and allocation-aware capacity, a full
+eligibility screen, state-level holiday calendars, and a comp-off ledger check for any row
+that bypasses the API. The first two change scheduling quality; the rest close audit and UX
+gaps.
 
 ---
 
-## 14. Troubleshooting
-
-| Symptom | Likely cause | Fix |
-| --- | --- | --- |
-| App container exits with `Unable to access jarfile` | Old image entrypoint path | Rebuild: `docker compose --profile full up -d --build app`. Current image uses `/app/app.jar`. |
-| `Access denied` for `roster_app` | MySQL volume created before `docker/init/01-users.sh` | `docker compose down -v` and start again, or create the users manually. |
-| `db-grants` exits non-zero / times out | Flyway did not finish, or the grant script was edited | Check `docker compose --profile full logs app db-grants`; run `docker/hardening/10-app-grants.sql` by hand as root. |
-| Flyway fails with no password | `FLYWAY_PASSWORD` not set | Set it in `.env` or the host environment. |
-| Login returns 403 | Missing CSRF token | The SPA bootstraps `/api/auth/me` first; API clients must send `X-XSRF-TOKEN`. |
-| Cookie not sent over HTTPS | `SESSION_COOKIE_SECURE=false` in production | Set it to `true` in the `prod` profile. |
-| Docker build cannot reach Maven Central | Restricted network | Build the jar on a networked machine or allow `repo.maven.apache.org` and `registry.npmjs.org`. |
-| Publish refused with coverage blockers | Gaps not acknowledged | Review the gap table, then publish with `acknowledgeGaps=true` and a reason. |
-| Publish refused with `OFF_PREFERENCE_MISS` | A fixed weekday has no off | Restore the fixed day, or change the policy to `PREFERRED`/`FLEXIBLE` in Master Data. |
-
----
-
-## 15. Repository layout
+## 14. Repository layout
 
 ```
 backend/                 Spring Boot app, engine, migrations, tests
@@ -810,7 +792,7 @@ docker-compose.prod.yml  Production override: demo off, secure cookie, bootstrap
 
 ---
 
-## 16. License and data
+## 15. License and data
 
 This repository contains demonstration data created for the assessment. It is not
 affiliated with any real brand. No open-source license is granted; the code is provided

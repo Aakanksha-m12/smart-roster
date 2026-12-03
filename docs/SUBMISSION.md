@@ -19,19 +19,32 @@ section 13, and the approach note is `docs/APPROACH.md`.
 The live instance runs on Render's free tier, so the first request after 15 minutes idle
 takes 30-60 seconds to wake. Generate a month before recording so the grid is instant.
 
+Before recording:
+
+1. Open the live URL two minutes early so the free instance is awake.
+2. Use **April 2026** as the draft month. March 2026 is already published on the live
+   instance, so its publish button will not show the refusal.
+3. Sign in as `alpha.lead@datastraw.in` and submit a leave request for **May 2026** before
+   recording. The seed has a pending request only for employee 13 (Beta Growth); the pod
+   lead's own request is what makes the self-approval refusal visible.
+4. Keep the admin signed in in one browser and the pod lead in a second profile so the
+   switch at 3:40 is quick.
+
 ## 1. Demo video script (4-5 minutes)
 
 Record at 1440x900 or larger, browser zoom 100%. Keep the mouse deliberate. The assessment
 asks for 3-5 minutes, so this script is cut to the decisions that show judgement, not every
-screen. Pre-generate March 2026 on the live instance before recording; the free instance
-takes 60-90 seconds to generate.
+screen. Record against **April 2026** on the live instance: March is already published, so
+April is the draft that lets you show the publish refusal, acknowledgement and repair. The
+free instance takes 60-90 seconds to generate, so generate April before recording; if you
+need a fresh draft, generate May and use that instead.
 
 | Time | Screen | Say / do |
 | --- | --- | --- |
 | 0:00 | Login | "This is a multi-brand roster planner. The hard part is not drawing a calendar - it is telling an admin the truth about who is covered." Point at the note under the button: accounts are admin-provisioned, and the demo buttons only fill the form. Sign in as `admin@datastraw.in` / `Admin@12345`. Land on the **Summary**. |
 | 0:20 | Summary | "Before the grid: coverage, the structural gap, pending leave and the brands at risk. Structural gaps are capacity; fixable scheduling violations are listed separately." Point at **Brands at risk**. |
 | 0:40 | Master Data -> Brand-processes | "Demand is opt-in per brand-process. Wildflower Kids does not buy Abandoned Cart Conversions, so the Demand chip is **Not bought**. The row and its assignments stay for history." Toggle it on, then back off. |
-| 1:05 | Roster -> March 2026 | "The planner places weekly offs first, then fills brands, then adds relief, then improves the plan with a seeded search. Same input and seed produces the same roster." Point at the coverage card: "Required, covered and deficit are derived from the plan. If 11 are needed and 9 are on, it says 9 and 2 short - it never rounds up." |
+| 1:05 | Roster -> April 2026 | "The planner places weekly offs first, then fills brands, then adds relief, then improves the plan with a seeded search. Same input and seed produces the same roster." Point at the coverage card: "Required, covered and deficit are derived from the plan. If 11 are needed and 9 are on, it says 9 and 2 short - it never rounds up." |
 | 1:40 | Structural coverage gaps | Pick a single-resource brand. "The gap is the owner's weekly off. The fix is a trained backup or a bench assignment, not pretending the slot is covered." Contrast with **Fixable scheduling issues**. |
 | 2:10 | Roster grid | Open "How to read this roster". Point at role/pod/brand sublabels and process codes in cells. Relief and multi-brand cells carry the brand too (`AUR·CS*`). Mention the weekend cap and the FIXED off. |
 | 2:40 | Conflicts | Show a BLOCKER and a soft warning. "Integrity blockers cannot be published past. Coverage gaps are different: they need an explicit acknowledgement and a reason." |
