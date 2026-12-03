@@ -1,0 +1,10 @@
+* text=auto
+
+# Shell scripts run inside Linux containers; a CRLF shebang breaks them.
+*.sh text eol=lf
+*.bash text eol=lf
+
+# Container and database inputs are safest with Unix line endings.
+Dockerfile text eol=lf
+docker-compose*.yml text eol=lf
+*.sql text eol=lf
