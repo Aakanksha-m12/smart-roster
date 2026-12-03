@@ -98,24 +98,41 @@ Send to **ozair.shaikh@datastraw.in** and **aryan.jaiswal@datastraw.in**, CC
 >
 > Hi Ozair and Aryan,
 >
-> Please find my submission for the Smart Roster Management System assessment.
+> Please find my submission for the Smart Roster Management System assignment.
 >
-> - GitHub repository: https://github.com/Aakanksha-m12/smart-roster
-> - Live demo: https://smart-roster-elq5.onrender.com
-> - Demo video: https://www.loom.com/share/c34e743474fc4808aa9fd9ebdb9b883c
-> - Demo video (MP4 backup): https://github.com/Aakanksha-m12/smart-roster/releases/download/demo-video/Smart-Roster-Demo.mp4
-> - Approach note: `docs/APPROACH.md` in the repo
-> - LinkedIn: https://www.linkedin.com/in/aakanksha-mestry-9a3515423
+> 1. Application URL:
+> https://smart-roster-elq5.onrender.com
 >
-> The public demo is seeded with synthetic data. Sign in as `admin@datastraw.in` with
-> `Admin@12345` (pod lead: `alpha.lead@datastraw.in` / `PodLead@12345`). The free Render
-> instance sleeps when idle, so the first page load can take up to a minute.
+> 2. GitHub Repository:
+> https://github.com/Aakanksha-m12/smart-roster
 >
-> The README covers setup, architecture, the scheduling rules, the API, tests, deployment
-> and the eight reasoning answers.
+> 3. LinkedIn Profile:
+> https://www.linkedin.com/in/aakanksha-mestry-9a3515423
 >
-> Thanks,
-> Aakanksha
+> 4. Demo Video:
+> https://www.loom.com/share/c34e743474fc4808aa9fd9ebdb9b883c
+> MP4 backup: https://github.com/Aakanksha-m12/smart-roster/releases/download/demo-video/Smart-Roster-Demo.mp4
+>
+> Approach note:
+> I modelled pods, employees, brands, processes and brand-process assignments as separate
+> entities, driven by per-brand operating calendars and eligibility rules. The scheduler
+> places weekly offs first, fills each brand-day with qualified people, adds relief, then
+> improves the plan with a seeded local search, while a separate validator re-derives every
+> hard rule from the persisted roster before publish. Coverage is counted per brand-day and
+> every gap is reported with its cause, so the system surfaces a real deficit instead of
+> hiding it.
+>
+> Demo access: the public instance runs on Render's free tier, so the first load can take up
+> to a minute if it has been idle. Sign in as `admin@datastraw.in` / `Admin@12345`
+> (pod lead: `alpha.lead@datastraw.in` / `PodLead@12345`; employee: `employee@datastraw.in` /
+> `Employee@12345`). Accounts are administrator-provisioned - there is no public sign-up - and
+> the login page explains this; the demo buttons only pre-fill the form.
+>
+> The README covers setup, architecture, the scheduling rules, the API surface, tests,
+> deployment and the eight reasoning answers in section 12.
+>
+> Thank you,
+> Aakanksha Mestry
 
 ## 4. Final submission checklist
 
