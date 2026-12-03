@@ -396,8 +396,8 @@ account provisioning, and scoped availability CRUD.
   reason. Audit detail records `acknowledgedCoverageGaps: 74` and `compOffCredits: 39`.
 - Comp-off after publish: 22 holiday credits (21 on Holi, 1 on Aurelia founder day) and
   17 weekly-off credits. The 18 unverifiable 1 March boundary credits are not created.
-- The generator seed changes the exact gap total by a few slots. What stays fixed is the
-  arithmetic and the refusal to hide a gap; quote the seed alongside any exact number.
+- The generator seed changes the exact gap total by a few slots. The arithmetic and the
+  refusal to hide a gap do not; exact totals are reproducible from the seed.
 - Demand toggle on Aurelia / Customer Support: required falls 1718 → 1686 and the row
   disappears immediately; reactivating restores 1718. Both changes are audited.
 - Repair from published v1 keeps a locked manual `WEEKLY_OFF` cell in the new draft.
@@ -624,32 +624,7 @@ Those are deployment or product decisions, not silently claimed.
 
 ---
 
-## 11. Demo script (for the video)
-
-This is the full walkthrough. The timed 4-5 minute cut for the assessment is in
-`docs/SUBMISSION.md` section 1.
-
-1. Sign in as admin. The landing **Summary** shows coverage, the structural gap, pending
-   leave and brands at risk. **Open roster grid** goes to the calendar.
-2. Open **Master Data** and show a brand-process. Point out the **Demand** column and the
-   active toggle: a process the brand does not buy is off, so it creates no demand.
-3. Generate a month.
-4. Read the coverage card: required, covered, deficit and percentage.
-5. Open **Structural coverage gaps**. Pick a brand-process and explain the cause: a sole
-   owner's weekly off, leave, a closed day, or too few trained people. Contrast it with
-   **Fixable scheduling issues** (rest, double-booking, a missed FIXED off).
-6. Point at an employee row: code, role, pod and brand ownership are visible. For relief
-   or multi-brand people the cell shows the brand too (`AUR·CS*`).
-7. Open **Conflicts**. Show a BLOCKER and a soft warning. Try to publish without
-   acknowledging gaps - it is refused.
-8. Repair or edit one cell, then publish with a written reason. Show the audit entry.
-9. Export the `.xlsx`.
-10. Sign in as a pod lead and show that only their pod is visible. Sign in as a second
-    admin and show that the pod lead cannot approve their own leave.
-
----
-
-## 12. Assumptions and known limitations
+## 11. Assumptions and known limitations
 
 These are deliberate, documented trade-offs rather than hidden behaviour.
 
@@ -700,7 +675,7 @@ These are deliberate, documented trade-offs rather than hidden behaviour.
 
 ---
 
-## 13. Assessment reasoning - eight answers
+## 12. Assessment reasoning - eight answers
 
 **1. How did you model employees, brands, processes, pods, and their relationships?**
 A `pod` owns `employee` rows. A `brand` buys a `process` through `brand_process`, which
@@ -775,7 +750,7 @@ gaps.
 
 ---
 
-## 14. Repository layout
+## 13. Repository layout
 
 ```
 backend/                 Spring Boot app, engine, migrations, tests
@@ -783,7 +758,7 @@ frontend/                React + TypeScript SPA
 docker/init/             MySQL users created on first start (env-driven)
 docker/hardening/        Least-privilege grant script (audit_log is append-only)
 docs/APPROACH.md         One-page approach note for the submission
-docs/SUBMISSION.md       Demo-video script, LinkedIn draft, deployment checklist
+docs/SUBMISSION.md       Deployment checklist and submission notes
 Dockerfile               Multi-stage web + api + runtime image
 docker-compose.yml       MySQL always; app under the "full" profile; one-shot grants
 docker-compose.prod.yml  Production override: demo off, secure cookie, bootstrap admin
@@ -792,7 +767,7 @@ docker-compose.prod.yml  Production override: demo off, secure cookie, bootstrap
 
 ---
 
-## 15. License and data
+## 14. License and data
 
 This repository contains demonstration data created for the assessment. It is not
 affiliated with any real brand. No open-source license is granted; the code is provided

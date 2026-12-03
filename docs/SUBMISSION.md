@@ -2,7 +2,7 @@
 
 This file holds the non-code deliverables: the demo-video script, the LinkedIn post, the
 submission email and the final checklist. The eight reasoning answers are in `README.md`
-section 13, and the approach note is `docs/APPROACH.md`.
+section 12, and the approach note is `docs/APPROACH.md`.
 
 ## 0. Links
 
@@ -14,7 +14,7 @@ section 13, and the approach note is `docs/APPROACH.md`.
 | Demo pod lead | `alpha.lead@datastraw.in` / `PodLead@12345` |
 | Demo employee | `employee@datastraw.in` / `Employee@12345` |
 | Approach note | `docs/APPROACH.md` |
-| Reasoning answers | `README.md` section 13 |
+| Reasoning answers | `README.md` section 12 |
 
 The live instance runs on Render's free tier, so the first request after 15 minutes idle
 takes 30-60 seconds to wake. Generate a month before recording so the grid is instant.
@@ -127,7 +127,7 @@ Send to **ozair.shaikh@datastraw.in** and **aryan.jaiswal@datastraw.in**, CC
 - [x] Scoped availability blocks with impact preview.
 - [x] Health endpoint: `GET /actuator/health`.
 - [x] Demo accounts and the production bootstrap path documented.
-- [x] Eight reasoning answers in `README.md` section 13.
+- [x] Eight reasoning answers in `README.md` section 12.
 - [x] Approach note in `docs/APPROACH.md`.
 - [x] Demo-video script above (4-5 minutes).
 - [x] LinkedIn draft above.
