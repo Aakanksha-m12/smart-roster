@@ -3,10 +3,15 @@
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile full up -d --build
 #
-# Required in .env (or the host environment):
+# Required in .env (or the host environment). Compose refuses to start without them:
 #   APP_BOOTSTRAP_ADMIN_EMAIL
 #   APP_BOOTSTRAP_ADMIN_PASSWORD   (must satisfy the 12-character password policy)
-#   DB_PASSWORD, FLYWAY_PASSWORD, MYSQL_ROOT_PASSWORD
+#   DB_PASSWORD
+#   FLYWAY_PASSWORD
+#   MYSQL_ROOT_PASSWORD
+#
+# The ":?" syntax below makes Compose fail fast instead of silently falling back to the
+# demo passwords in docker-compose.yml.
 #
 # This override expects HTTPS in front of the app (Railway, Render, a reverse proxy or
 # a load balancer). SESSION_COOKIE_SECURE=true means the session cookie is not sent over
@@ -24,3 +29,18 @@ services:
       CORS_ALLOWED_ORIGINS: ""
       APP_BOOTSTRAP_ADMIN_EMAIL: ${APP_BOOTSTRAP_ADMIN_EMAIL:?Set APP_BOOTSTRAP_ADMIN_EMAIL}
       APP_BOOTSTRAP_ADMIN_PASSWORD: ${APP_BOOTSTRAP_ADMIN_PASSWORD:?Set APP_BOOTSTRAP_ADMIN_PASSWORD}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      FLYWAY_PASSWORD: ${FLYWAY_PASSWORD:?Set FLYWAY_PASSWORD}
+
+  # Pin the passwords baked into the MySQL users on first start to the same required
+  # variables the app uses. Without this the init script would keep the demo fallbacks.
+  mysql:
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
+      ROSTER_APP_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      ROSTER_MIGRATOR_PASSWORD: ${FLYWAY_PASSWORD:?Set FLYWAY_PASSWORD}
+
+  # Connects as root, so it must not fall back to the demo root password either.
+  db-grants:
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
