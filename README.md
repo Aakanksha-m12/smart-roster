@@ -18,7 +18,7 @@ and refuses to publish a roster that breaks a hard rule.
 
 **Live demo:** <https://smart-roster-elq5.onrender.com>
 
-**Demo video (3:19, captioned):** <https://github.com/Aakanksha-m12/smart-roster/releases/download/demo-video/Smart-Roster-Demo.mp4>
+**Demo video (3:19, captioned):** [Loom](https://www.loom.com/share/c34e743474fc4808aa9fd9ebdb9b883c) · [MP4 download](https://github.com/Aakanksha-m12/smart-roster/releases/download/demo-video/Smart-Roster-Demo.mp4)
 
 The public instance runs the Docker image on Render's free tier against a TiDB Cloud
 Starter (MySQL-compatible) database. It is seeded with synthetic demo data and the five
