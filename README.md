@@ -14,12 +14,16 @@ and refuses to publish a roster that breaks a hard rule.
 ---
 
 > **Assessment build.** Backend `mvn verify` passes **48 unit + 41 integration tests**;
-> frontend production build passes. Demo credentials are local-only; production uses a
-> bootstrap administrator and environment-provided secrets.
+> frontend production build passes.
 
-**Live demo:** I will Update
+**Live demo:** <https://smart-roster-elq5.onrender.com>
 
-**Stack:** Java 17 · Spring Boot 4 · Spring Security · MySQL 8.4 · Flyway · React 19 · TypeScript · Docker
+The public instance runs the Docker image on Render's free tier against a TiDB Cloud
+Starter (MySQL-compatible) database. It is seeded with synthetic demo data and the five
+demo logins below, so the assessment can be opened without setup. A free Render service
+sleeps after 15 minutes idle: the first request can take 30-60 seconds to wake.
+
+**Stack:** Java 17 · Spring Boot 4 · Spring Security · MySQL 8.4 / TiDB · Flyway · React 19 · TypeScript · Docker
 
 ---
 
@@ -46,8 +50,11 @@ and refuses to publish a roster that breaks a hard rule.
 
 ## 2. Demo accounts
 
-Demo users are created only when the `local` profile is active **and** `app_user` is
-empty. In the Docker Compose stack they are enabled with the passwords below.
+Demo users are created only when demo mode is enabled **and** `app_user` is empty. The
+`local` profile enables it by default; the public assessment instance enables it explicitly
+with `APP_DEMO_USERS_ENABLED=true` (see section 10). A normal `prod` deployment leaves it
+off and uses the bootstrap administrator instead. In the Docker Compose stack the demo
+logins are enabled with the passwords below.
 
 | Email | Role | Scope |
 | --- | --- | --- |
@@ -63,8 +70,12 @@ Default demo passwords (override with `DEMO_*_PASSWORD`):
 - Pod lead: `PodLead@12345`
 - Employee: `Employee@12345`
 
-> These are demo credentials. The `prod` profile disables demo users and requires
-> `APP_BOOTSTRAP_ADMIN_EMAIL` / `APP_BOOTSTRAP_ADMIN_PASSWORD` for the first admin.
+> These are demo credentials. The `prod` profile disables demo users by default and
+> requires `APP_BOOTSTRAP_ADMIN_EMAIL` / `APP_BOOTSTRAP_ADMIN_PASSWORD` for the first
+> admin. The public assessment instance is the deliberate exception: it sets
+> `APP_DEMO_USERS_ENABLED=true` and holds only synthetic data. Do not copy that setting to
+> a deployment with real employee data.
+>
 > The seeded second admin exists so an account that is linked to an employee cannot
 > approve its own leave; in production create the second ADMIN in **Accounts** before
 > an administrator takes leave.
@@ -72,7 +83,8 @@ Default demo passwords (override with `DEMO_*_PASSWORD`):
 The login page does **not** advertise these accounts by default. The clickable demo list
 and the pre-filled administrator form are compiled in only when the frontend is built with
 `VITE_DEMO_ACCOUNTS=true`; the default is `false`, so a normal build shows an empty form.
-The accounts above still exist in the database under the `local` profile, so you can type
+The public assessment instance is built with `VITE_DEMO_ACCOUNTS=true` so a reviewer can
+sign in in one click. Local builds keep the accounts in the database, so you can still type
 them by hand. For a throwaway demo build that should advertise them:
 
 ```powershell
@@ -193,6 +205,7 @@ committed database or Flyway passwords.
 | `SESSION_COOKIE_SECURE` | Require HTTPS for the session cookie | `false` |
 | `CORS_ALLOWED_ORIGINS` | Extra SPA origins (prod only) | blank |
 | `DEMO_USERS_ENABLED` | Create demo logins | `true` in local only |
+| `APP_DEMO_USERS_ENABLED` | Explicit `prod` opt-in for demo logins (synthetic data only) | `false` |
 | `DEMO_ADMIN_PASSWORD` / `DEMO_LEAD_PASSWORD` / `DEMO_EMPLOYEE_PASSWORD` | Demo passwords | generated if blank |
 | `VITE_DEMO_ACCOUNTS` | Show demo logins on the login page (build-time) | `false` |
 | `APP_BOOTSTRAP_ADMIN_EMAIL` / `APP_BOOTSTRAP_ADMIN_PASSWORD` | First production admin | blank |
@@ -408,6 +421,21 @@ proxy (Caddy with an internal certificate):
   DENY`, `X-Content-Type-Options: nosniff`; the session cookie is
   `Secure; HttpOnly; SameSite=Lax`.
 
+### Live deployment verification (Render + TiDB)
+
+The public instance at <https://smart-roster-elq5.onrender.com> was smoke-tested through the
+API after deploy:
+
+- `/api/auth/me` returns the CSRF bootstrap JSON; admin login with `Admin@12345` succeeds.
+- March 2026 was generated, published (score 777494, no hard blockers) and exported:
+  CSV 19,178 bytes and XLSX 9,729 bytes with the expected columns.
+- April 2026 generated on the free instance in **72.5 s**: 990 day rows, 1,624 coverage
+  rows, 67 uncovered person-days.
+- Role scoping holds: the employee sees only their own row (employee 7), the Alpha pod lead
+  sees 6 people and one pod, and an employee `POST /publish` returns **403**.
+- The served bundle contains the demo block and the demo emails, and no database host or
+  password string.
+
 ---
 
 ## 10. Deployment
@@ -461,14 +489,68 @@ and HSTS mean the app is not usable over plain HTTP.
    platform; the app still works, but `audit_log` is no longer append-only at the database
    level.
 
-### Render / any Docker host
+### Render + TiDB Cloud (how the live demo runs)
 
-Use the same environment variables. Render provides HTTPS automatically; keep
-`SESSION_COOKIE_SECURE=true`. If MySQL is external, allow the host's outbound IP.
+The assessment instance is a Render **Web Service** (Docker, `main`, Ohio, free plan) with
+a **TiDB Cloud Starter** database. Both have a free tier and neither needs a card. This is
+the exact path used for <https://smart-roster-elq5.onrender.com>.
+
+1. **Database.** Create a TiDB Cloud Starter cluster, then create a database (for example
+   `rosterdb`) and copy the connection details. TiDB is MySQL-compatible, so the same
+   Flyway migrations and JDBC driver work. Use the cluster's public endpoint and keep TLS
+   on.
+2. **Service.** In Render: **New -> Web Service**, connect the GitHub repo, choose
+   **Docker**, branch `main`, region Ohio, instance type **Free**. Render reads the
+   `Dockerfile`; no build command or start command is needed.
+3. **Environment variables.** Set at minimum:
+
+   ```
+   SPRING_PROFILES_ACTIVE=prod
+   DB_URL=jdbc:mysql://<host>:4000/rosterdb?sslMode=REQUIRED&allowPublicKeyRetrieval=true&connectionTimeZone=%2B05:30
+   DB_USER=<tidb user>
+   DB_PASSWORD=<tidb password>
+   FLYWAY_USER=<tidb user>
+   FLYWAY_PASSWORD=<tidb password>
+   APP_DEMO_USERS_ENABLED=true
+   DEMO_ADMIN_PASSWORD=Admin@12345
+   DEMO_LEAD_PASSWORD=PodLead@12345
+   DEMO_EMPLOYEE_PASSWORD=Employee@12345
+   VITE_DEMO_ACCOUNTS=true
+   TRUST_FORWARDED_HEADERS=true
+   JAVA_OPTS=-Xmx300m -XX:MaxMetaspaceSize=128m -XX:+UseSerialGC -Duser.timezone=Asia/Kolkata
+   ```
+
+   `VITE_DEMO_ACCOUNTS` is a **build-time** variable: Render passes environment variables
+   to the Docker build as build args, so the demo block is compiled into the SPA. The
+   `DEMO_*_PASSWORD` values must match the credentials shown on the login page.
+   `APP_DEMO_USERS_ENABLED` is the explicit production opt-in from `application-prod.yml`;
+   omit it (or set `false`) for a real deployment.
+4. **Health and memory.** The free plan gives 512 MB and 0.1 CPU, which is enough for this
+   app with the `JAVA_OPTS` above. Health is `GET /actuator/health`. The service sleeps
+   after 15 minutes idle and cold-starts on the next request.
+5. **Migrations.** The app runs Flyway on boot. The migrations avoid multi-clause `ALTER`
+   forms that TiDB cannot resolve (a column added in the same statement as a key that
+   references it), so the same scripts run on MySQL 8 and TiDB. The app also sets the
+   session time zone to Asia/Kolkata.
+6. **Grants caveat.** TiDB Cloud does not let you run the Compose `db-grants` job against a
+   separate runtime user in the free Starter setup, so the live demo runs as the cluster
+   user with broader privileges. The application code still never updates or deletes
+   `audit_log`; the database-level guarantee needs the hardening script on a host where you
+   control the grants. See `docker/hardening/10-app-grants.sql`.
+
+> Free-tier caveat: generation on the live instance takes roughly 60-90 seconds for a
+> month (the engine is CPU-bound and the free instance has 0.1 CPU). The UI shows
+> "Generating." and has no client timeout, so this is a wait, not a failure.
+
+### Any other Docker host
+
+Use the same environment variables. Provide HTTPS and keep `SESSION_COOKIE_SECURE=true`.
+If MySQL is external, allow the host's outbound IP.
 
 ### Production checklist
 
 - [ ] `SPRING_PROFILES_ACTIVE=prod` (demo users off, secure cookie on).
+- [ ] `APP_DEMO_USERS_ENABLED=false` (leave unset) unless this is a synthetic public demo.
 - [ ] Strong `APP_BOOTSTRAP_ADMIN_PASSWORD`; change it after first login if shared.
 - [ ] Separate DDL (`FLYWAY_*`) and DML (`DB_*`) users.
 - [ ] Run `docker/hardening/10-app-grants.sql` on a managed database (Compose does it
@@ -726,5 +808,9 @@ docker-compose.prod.yml  Production override: demo off, secure cookie, bootstrap
 
 This repository contains demonstration data created for the assessment. It is not
 affiliated with any real brand. No open-source license is granted; the code is provided
-for assessment review. Do not deploy the demo credentials to a public production
-environment.
+for assessment review.
+
+The public assessment instance deliberately enables the documented demo logins so the
+reviewer can sign in without setup; all of its data is synthetic. Do not reuse that
+configuration for a deployment that holds real employee data: use the `prod` profile with
+demo users off and the bootstrap administrator instead.

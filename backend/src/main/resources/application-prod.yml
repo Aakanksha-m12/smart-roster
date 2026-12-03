@@ -6,7 +6,10 @@ spring:
 
 app:
   demo-users:
-    enabled: false
+    # Off unless the operator explicitly opts in. A public assessment demo can set
+    # APP_DEMO_USERS_ENABLED=true (or DEMO_USERS_ENABLED=true) to reseed the documented
+    # logins if the database is ever empty. Never do this with real employee data.
+    enabled: ${APP_DEMO_USERS_ENABLED:${DEMO_USERS_ENABLED:false}}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:}
 

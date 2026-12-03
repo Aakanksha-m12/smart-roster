@@ -1,42 +1,49 @@
 # Submission pack
 
-This file holds the non-code deliverables: the demo-video script, the LinkedIn post and the
-final submission checklist. The eight reasoning answers are in `README.md` section 13, and
-the approach note is `docs/APPROACH.md`.
+This file holds the non-code deliverables: the demo-video script, the LinkedIn post, the
+submission email and the final checklist. The eight reasoning answers are in `README.md`
+section 13, and the approach note is `docs/APPROACH.md`.
 
-## 1. Demo video script (7-8 minutes)
+## 0. Links
 
-Record at 1440x900 or larger, browser zoom 100%. Keep the mouse deliberate.
+| Item | Value |
+| --- | --- |
+| GitHub repository | <https://github.com/Aakanksha-m12/smart-roster> |
+| Live demo | <https://smart-roster-elq5.onrender.com> |
+| Demo admin | `admin@datastraw.in` / `Admin@12345` |
+| Demo pod lead | `alpha.lead@datastraw.in` / `PodLead@12345` |
+| Demo employee | `employee@datastraw.in` / `Employee@12345` |
+| Approach note | `docs/APPROACH.md` |
+| Reasoning answers | `README.md` section 13 |
+
+The live instance runs on Render's free tier, so the first request after 15 minutes idle
+takes 30-60 seconds to wake. Generate a month before recording so the grid is instant.
+
+## 1. Demo video script (4-5 minutes)
+
+Record at 1440x900 or larger, browser zoom 100%. Keep the mouse deliberate. The assessment
+asks for 3-5 minutes, so this script is cut to the decisions that show judgement, not every
+screen. Pre-generate March 2026 on the live instance before recording; the free instance
+takes 60-90 seconds to generate.
 
 | Time | Screen | Say / do |
 | --- | --- | --- |
 | 0:00 | Login | "This is a multi-brand roster planner. The hard part is not drawing a calendar - it is telling an admin the truth about who is covered." Sign in as `admin@datastraw.in` / `Admin@12345`. Land on the **Summary**. |
 | 0:20 | Summary | "Before the grid: coverage, the structural gap, pending leave and the brands at risk. Structural gaps are capacity; fixable scheduling violations are listed separately." Point at **Brands at risk**. |
-| 0:30 | Master Data -> Brand-processes | "Demand is opt-in per brand-process. Wildflower Kids does not buy Abandoned Cart Conversions, so the Demand chip is **Not bought**. The row and its assignments stay for history." Toggle it on, show it become Active, toggle it back off. |
-| 1:15 | Master Data -> Employees | Point at a row: employee code, role, pod, brand ownership. "Every person is identifiable, not just a name in a grid." |
-| 1:45 | Roster -> March 2026 -> Generate | "The planner places weekly offs first, then fills brands, then adds relief, then improves the plan with a seeded search. Same input and seed produces the same roster." |
-| 2:30 | Coverage card | "Required, covered and deficit are derived from the plan. If 11 are needed and 9 are on, it says 9 and 2 short - it never rounds up." Read the percentage. |
-| 3:00 | Structural coverage gaps | Pick a single-resource brand. "The gap is the owner's weekly off. The fix is a trained backup or a bench assignment, not pretending the slot is covered." Contrast with **Fixable scheduling issues**. |
-| 4:00 | Roster grid | Open "How to read this roster". Search an employee. Point at role/pod/brand sublabels and at process codes in cells. Relief and multi-brand cells carry the brand too (`AUR·CS*`). Explain the weekend cap and the FIXED off. |
-| 5:00 | Conflicts | Show a BLOCKER and a soft warning. "Integrity blockers cannot be published past. Coverage gaps are different: they need an explicit acknowledgement and a reason." |
-| 5:45 | Publish without acknowledgement | "Refused. The server validates the persisted plan, not the generator's bookkeeping." |
-| 6:15 | Publish with reason | Enter a reason and publish. "The reason and the gap count are audited." |
-| 6:45 | Repair | Create a repaired draft from the published version. "Manual/locked cells survive; the merged plan is re-scored." |
-| 7:15 | Logout -> pod lead | Sign in as `alpha.lead@datastraw.in` / `PodLead@12345`. "A pod lead sees their pod, not the company." |
-| 7:30 | Self-approval guard | The pod lead requests leave, then tries to approve it. "Refused. A second administrator must decide - no one signs off their own leave." |
-| 7:40 | Export | Download the `.xlsx`. "The export is scoped to the signed-in role." |
+| 0:40 | Master Data -> Brand-processes | "Demand is opt-in per brand-process. Wildflower Kids does not buy Abandoned Cart Conversions, so the Demand chip is **Not bought**. The row and its assignments stay for history." Toggle it on, then back off. |
+| 1:05 | Roster -> March 2026 | "The planner places weekly offs first, then fills brands, then adds relief, then improves the plan with a seeded search. Same input and seed produces the same roster." Point at the coverage card: "Required, covered and deficit are derived from the plan. If 11 are needed and 9 are on, it says 9 and 2 short - it never rounds up." |
+| 1:40 | Structural coverage gaps | Pick a single-resource brand. "The gap is the owner's weekly off. The fix is a trained backup or a bench assignment, not pretending the slot is covered." Contrast with **Fixable scheduling issues**. |
+| 2:10 | Roster grid | Open "How to read this roster". Point at role/pod/brand sublabels and process codes in cells. Relief and multi-brand cells carry the brand too (`AUR·CS*`). Mention the weekend cap and the FIXED off. |
+| 2:40 | Conflicts | Show a BLOCKER and a soft warning. "Integrity blockers cannot be published past. Coverage gaps are different: they need an explicit acknowledgement and a reason." |
+| 3:00 | Publish without acknowledgement | "Refused. The server validates the persisted plan, not the generator's bookkeeping." |
+| 3:15 | Publish with reason | Enter a reason and publish. "The reason and the gap count are audited." Then **Repair**: "Manual and locked cells survive; the merged plan is re-scored." |
+| 3:40 | Logout -> pod lead | Sign in as `alpha.lead@datastraw.in` / `PodLead@12345`. "A pod lead sees their pod, not the company." |
+| 3:55 | Self-approval guard | The pod lead requests leave, then tries to approve it. "Refused. A second administrator must decide - no one signs off their own leave." |
+| 4:10 | Export | Download the `.xlsx`. "The export is scoped to the signed-in role." |
+| 4:25 | Close | "One Docker image, one MySQL-compatible database, and every rule defined once and reused by the engine, the validator, repair, exports and the UI." |
 
-Optional closing shot: `docker compose --profile full ps` showing the app healthy, and
-`http://localhost:8080/actuator/health`.
-
-Optional 30-second shots if time allows:
-
-- **Accounts** (sign in as admin): create a pod-lead account, show the one-time temporary
-  password, and note that the user must replace it on first login. Point out that there is
-  no public sign-up, and that a reset revokes the user's other sessions.
-- **Availability**: add a two-day training block for an employee, run the impact preview,
-  and explain that the engine will not roster them on those days. Show that an
-  administrator can see all pods while an employee sees only their own blocks.
+Optional 20-second insert if time allows: **Accounts** - create a pod-lead account, show the
+one-time temporary password, and note that the user must replace it on first login.
 
 ## 2. LinkedIn post (draft)
 
@@ -64,11 +71,39 @@ Optional 30-second shots if time allows:
 > Built with Java 17 + Spring Boot, a pure-Java scheduling engine, MySQL/Flyway and a
 > React/TypeScript SPA, shipped as one Docker image.
 >
-> Demos and code: [GitHub repo] · [deployed URL]
+> Code: https://github.com/Aakanksha-m12/smart-roster
+> Live demo: https://smart-roster-elq5.onrender.com
 >
 > #Java #SpringBoot #React #TypeScript #Scheduling #D2C #BuildInPublic
 
-## 3. Final submission checklist
+## 3. Submission email
+
+Send to **ozair.shaikh@datastraw.in** and **aryan.jaiswal@datastraw.in**, CC
+**talent@datastraw**.
+
+> Subject: Smart Roster Management System - submission
+>
+> Hi Ozair and Aryan,
+>
+> Please find my submission for the Smart Roster Management System assessment.
+>
+> - GitHub repository: https://github.com/Aakanksha-m12/smart-roster
+> - Live demo: https://smart-roster-elq5.onrender.com
+> - Demo video: <link>
+> - Approach note: attached / `docs/APPROACH.md` in the repo
+> - LinkedIn: <your profile URL>
+>
+> The public demo is seeded with synthetic data. Sign in as `admin@datastraw.in` with
+> `Admin@12345` (pod lead: `alpha.lead@datastraw.in` / `PodLead@12345`). The free Render
+> instance sleeps when idle, so the first page load can take up to a minute.
+>
+> The README covers setup, architecture, the scheduling rules, the API, tests, deployment
+> and the eight reasoning answers.
+>
+> Thanks,
+> Aakanksha
+
+## 4. Final submission checklist
 
 - [x] Source code in the working tree, README with setup, architecture and rules.
 - [x] `.env.example` with every environment variable.
@@ -81,15 +116,17 @@ Optional 30-second shots if time allows:
 - [x] Demo accounts and the production bootstrap path documented.
 - [x] Eight reasoning answers in `README.md` section 13.
 - [x] Approach note in `docs/APPROACH.md`.
-- [x] Demo-video script above.
+- [x] Demo-video script above (4-5 minutes).
 - [x] LinkedIn draft above.
-- [ ] Record the video and upload it.
-- [ ] Create the GitHub repository and push `main`.
-- [ ] Deploy to a public HTTPS URL and replace `[deployed URL]`.
-- [ ] Run `docker/hardening/10-app-grants.sql` if the deployment uses a managed database.
-- [ ] Replace `[GitHub repo]` and paste the final links into the submission form.
-- [ ] Do not ship demo credentials to a public production instance; use the `prod`
-      profile and `APP_BOOTSTRAP_ADMIN_*`.
+- [x] GitHub repository created and `main` pushed: <https://github.com/Aakanksha-m12/smart-roster>.
+- [x] Deployed to a public HTTPS URL: <https://smart-roster-elq5.onrender.com>.
+- [x] Live smoke test: login, role scoping, generate, publish, CSV/XLSX export.
+- [ ] Record the video and upload it (YouTube unlisted or Google Drive link).
+- [ ] Post the LinkedIn draft and copy the public post URL.
+- [ ] Send the submission email with the repo, live URL, video and LinkedIn links.
+- [ ] On a managed database, run `docker/hardening/10-app-grants.sql` where grants allow it.
+      The public demo runs on TiDB Cloud Starter, which does not expose the separate
+      runtime-user grant; see the grants caveat in `README.md` section 10.
 
 If the form asks for a zip instead of a repository link, archive the working tree only:
 exclude `.env`, `*.log`, `node_modules/`, `target/`, `dist/` and any local database dump.
@@ -120,15 +157,18 @@ These are the numbers to quote in the video and the form:
 - Production override on a clean volume behind HTTPS: bootstrap admin forced to change
   password, December 2026 required **1660**, covered **1620**, deficit **40**; secure
   cookies, HSTS/CSP headers and admin-provisioned pod/employee accounts verified.
+- Live Render + TiDB instance: admin login, employee/pod-lead scoping, March publish and
+  CSV/XLSX export verified; April 2026 generated in 72.5 s (990 day rows, 67 uncovered
+  person-days).
 
-## 4. Deployment in one page
+## 5. Deployment in one page
 
 The image is self-contained. Any Docker host with MySQL works.
 
-1. Create a MySQL 8 database and two users: one DDL user for Flyway, one DML user for the
-   app. Run `backend/src/main/resources/db/migration` through Flyway on first start (the
-   app does this itself).
-2. Build and run the image, or point Railway/Render at the repository and let it use the
+1. Create a MySQL 8 (or TiDB Cloud Starter) database. Run
+   `backend/src/main/resources/db/migration` through Flyway on first start (the app does
+   this itself).
+2. Build and run the image, or point Render/Railway at the repository and let it use the
    `Dockerfile`.
 3. Set:
 
@@ -146,10 +186,13 @@ The image is self-contained. Any Docker host with MySQL works.
    ```
 
 4. Open the HTTPS URL, sign in with the bootstrap admin, change the password, and generate
-   a roster. Demo users are disabled under `prod`.
-5. If the database is managed, run `docker/hardening/10-app-grants.sql` once as an
-   administrator after the first migration. It is idempotent and makes `audit_log`
-   append-only for the runtime user.
+   a roster. Demo users are disabled under `prod` unless `APP_DEMO_USERS_ENABLED=true` is
+   set deliberately (the synthetic public demo does this).
+5. If the database is managed and grants allow it, run
+   `docker/hardening/10-app-grants.sql` once as an administrator after the first migration.
+   It is idempotent and makes `audit_log` append-only for the runtime user. TiDB Cloud
+   Starter does not expose that separate runtime user, so the public demo keeps the cluster
+   user and relies on the application never mutating `audit_log`.
 
 Compose on one host:
 
