@@ -686,8 +686,7 @@ docker/init/             MySQL users created on first start (env-driven)
 docker/hardening/        Least-privilege grant script (audit_log is append-only)
 docs/APPROACH.md         One-page approach note for the submission
 docs/SUBMISSION.md       Demo-video script, LinkedIn draft, deployment checklist
-docs/BATCH8.md           Historical single-file source dump (may lag the live code)
-Dockerfile               Multi-stage web + api + runtime image
+sDockerfile               Multi-stage web + api + runtime image
 docker-compose.yml       MySQL always; app under the "full" profile; one-shot grants
 docker-compose.prod.yml  Production override: demo off, secure cookie, bootstrap admin
 .env.example             Every supported environment variable
