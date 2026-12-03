@@ -69,6 +69,17 @@ Default demo passwords (override with `DEMO_*_PASSWORD`):
 > approve its own leave; in production create the second ADMIN in **Accounts** before
 > an administrator takes leave.
 
+The login page does **not** advertise these accounts by default. The clickable demo list
+and the pre-filled administrator form are compiled in only when the frontend is built with
+`VITE_DEMO_ACCOUNTS=true`; the default is `false`, so a normal build shows an empty form.
+The accounts above still exist in the database under the `local` profile, so you can type
+them by hand. For a throwaway demo build that should advertise them:
+
+```powershell
+$env:VITE_DEMO_ACCOUNTS = "true"
+docker compose --profile full up -d --build app
+```
+
 There is deliberately **no public sign-up**. A roster contains personal data, so accounts
 are provisioned by an administrator: sign in as an admin, open **Accounts**, choose the
 role and pod/employee scope, and hand over the one-time temporary password. The new user
@@ -147,13 +158,20 @@ with `docker compose --profile full logs db-grants`.
 
 ```powershell
 cd frontend; npm ci; npm run build
-cd ..\backend
+
+cd ..
+New-Item -ItemType Directory -Force backend\src\main\resources\static | Out-Null
+Copy-Item -Recurse -Force frontend\dist\* backend\src\main\resources\static\
+
+cd backend
 .\mvnw.cmd package -DskipTests
 java -jar target/roster-0.0.1-SNAPSHOT.jar
 ```
 
-The production build copies `frontend/dist` into `src/main/resources/static`, so the jar
-serves the API and the SPA from one port.
+The copy step is required: Maven does not bundle the SPA on its own, so the jar would
+serve the API and a blank `/` without it. The Dockerfile performs the same copy. With
+`frontend/dist` in `src/main/resources/static`, the jar serves the API and the SPA from
+one port.
 
 ---
 
@@ -176,7 +194,7 @@ committed database or Flyway passwords.
 | `CORS_ALLOWED_ORIGINS` | Extra SPA origins (prod only) | blank |
 | `DEMO_USERS_ENABLED` | Create demo logins | `true` in local only |
 | `DEMO_ADMIN_PASSWORD` / `DEMO_LEAD_PASSWORD` / `DEMO_EMPLOYEE_PASSWORD` | Demo passwords | generated if blank |
-| `VITE_DEMO_ACCOUNTS` | Show demo logins on the login page (build-time) | `true` |
+| `VITE_DEMO_ACCOUNTS` | Show demo logins on the login page (build-time) | `false` |
 | `APP_BOOTSTRAP_ADMIN_EMAIL` / `APP_BOOTSTRAP_ADMIN_PASSWORD` | First production admin | blank |
 | `LOGIN_MAX_FAILURES` / `LOGIN_MAX_IP_FAILURES` / `LOGIN_WINDOW_MINUTES` | Login throttling | `5` / `20` / `15` |
 | `TRUST_FORWARDED_HEADERS` | Trust `X-Forwarded-For` from a known proxy | `false` |
@@ -696,7 +714,7 @@ docker/init/             MySQL users created on first start (env-driven)
 docker/hardening/        Least-privilege grant script (audit_log is append-only)
 docs/APPROACH.md         One-page approach note for the submission
 docs/SUBMISSION.md       Demo-video script, LinkedIn draft, deployment checklist
-sDockerfile               Multi-stage web + api + runtime image
+Dockerfile               Multi-stage web + api + runtime image
 docker-compose.yml       MySQL always; app under the "full" profile; one-shot grants
 docker-compose.prod.yml  Production override: demo off, secure cookie, bootstrap admin
 .env.example             Every supported environment variable
