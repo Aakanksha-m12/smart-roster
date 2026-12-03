@@ -821,32 +821,34 @@ export function RosterPage({
                 qualified people remain. Fixable scheduling violations (rest, double-booking,
                 a missed FIXED off) are listed under Conflicts and block publishing.
               </p>
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Brand / process</th>
-                    <th scope="col">Required</th>
-                    <th scope="col">Covered</th>
-                    <th scope="col">Short</th>
-                    <th scope="col">Gap days</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...coverage.byBrandProcess]
-                    .filter((row) => row.deficit > 0)
-                    .sort((a, b) => b.deficit - a.deficit)
-                    .slice(0, 8)
-                    .map((row) => (
-                      <tr key={row.brandProcessId}>
-                        <td>{row.label}</td>
-                        <td>{row.required}</td>
-                        <td>{row.covered}</td>
-                        <td className={row.deficit > 0 ? 'foot-bad' : ''}>{row.deficit}</td>
-                        <td>{row.gapDays}</td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
+              <div className="gap-table">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Brand / process</th>
+                      <th scope="col">Required</th>
+                      <th scope="col">Covered</th>
+                      <th scope="col">Short</th>
+                      <th scope="col">Gap days</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...coverage.byBrandProcess]
+                      .filter((row) => row.deficit > 0)
+                      .sort((a, b) => b.deficit - a.deficit)
+                      .slice(0, 8)
+                      .map((row) => (
+                        <tr key={row.brandProcessId}>
+                          <td>{row.label}</td>
+                          <td>{row.required}</td>
+                          <td>{row.covered}</td>
+                          <td className={row.deficit > 0 ? 'foot-bad' : ''}>{row.deficit}</td>
+                          <td>{row.gapDays}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
               <p className="muted">
                 A single-resource brand cannot be covered on its owner’s weekly off. The fix is
                 cross-training or a bench assignment for that brand, not a looser schedule.

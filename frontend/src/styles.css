@@ -1754,13 +1754,16 @@ button {
 }
 
 @media (max-width: 980px) {
+  /* minmax(0, 1fr) and the min-width: 0 rules below stop the seven-tab nav from
+     forcing the whole shell wider than a phone. The nav scrolls on its own row. */
   .app-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sidebar {
     position: static;
     height: auto;
+    min-width: 0;
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
@@ -1769,8 +1772,15 @@ button {
   }
 
   .sidebar-nav {
+    flex: 1 1 100%;
+    min-width: 0;
     flex-direction: row;
     overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .sidebar-nav::-webkit-scrollbar {
+    display: none;
   }
 
   .sidebar-foot {
@@ -1905,6 +1915,12 @@ button {
 
 .gap-breakdown .data-table {
   font-size: 12px;
+}
+
+/* The five-column gap table is wider than a phone; scroll it inside the card instead of
+   letting it widen the whole page. */
+.gap-table {
+  overflow-x: auto;
 }
 
 .foot-bad {
