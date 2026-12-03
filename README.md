@@ -18,6 +18,8 @@ and refuses to publish a roster that breaks a hard rule.
 
 **Live demo:** <https://smart-roster-elq5.onrender.com>
 
+**Demo video (3:19, captioned):** <https://github.com/Aakanksha-m12/smart-roster/releases/download/demo-video/Smart-Roster-Demo.mp4>
+
 The public instance runs the Docker image on Render's free tier against a TiDB Cloud
 Starter (MySQL-compatible) database. It is seeded with synthetic demo data and the five
 demo logins below, so the assessment can be opened without setup. A free Render service

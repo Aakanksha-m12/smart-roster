@@ -102,7 +102,7 @@ Send to **ozair.shaikh@datastraw.in** and **aryan.jaiswal@datastraw.in**, CC
 >
 > - GitHub repository: https://github.com/Aakanksha-m12/smart-roster
 > - Live demo: https://smart-roster-elq5.onrender.com
-> - Demo video: <link>
+> - Demo video: https://github.com/Aakanksha-m12/smart-roster/releases/download/demo-video/Smart-Roster-Demo.mp4
 > - Approach note: `docs/APPROACH.md` in the repo
 > - LinkedIn: https://www.linkedin.com/in/aakanksha-mestry-9a3515423
 >
@@ -135,7 +135,7 @@ Send to **ozair.shaikh@datastraw.in** and **aryan.jaiswal@datastraw.in**, CC
 - [x] Deployed to a public HTTPS URL: <https://smart-roster-elq5.onrender.com>.
 - [x] Live smoke test: login, role scoping, generate, publish, CSV/XLSX export.
 - [x] Demo video edited to 3:19 with captions and an end card (no voice track).
-- [ ] Upload the edited video to YouTube (Unlisted) or Loom and copy the link.
+- [x] Demo video hosted as a repo release asset: <https://github.com/Aakanksha-m12/smart-roster/releases/tag/demo-video>.
 - [x] LinkedIn post published: <https://lnkd.in/p/gi6AzaKe>.
 - [ ] Send the submission email with the repo, live URL, video and LinkedIn links.
 - [ ] On a managed database, run `docker/hardening/10-app-grants.sql` where grants allow it.
