@@ -13,6 +13,16 @@ and refuses to publish a roster that breaks a hard rule.
 
 ---
 
+> **Assessment build.** Backend `mvn verify` passes **48 unit + 41 integration tests**;
+> frontend production build passes. Demo credentials are local-only; production uses a
+> bootstrap administrator and environment-provided secrets.
+
+**Live demo:** I will Update
+
+**Stack:** Java 17 · Spring Boot 4 · Spring Security · MySQL 8.4 · Flyway · React 19 · TypeScript · Docker
+
+---
+
 ## 1. What it does
 
 | Area | Behaviour |
@@ -697,5 +707,6 @@ docker-compose.prod.yml  Production override: demo off, secure cookie, bootstrap
 ## 16. License and data
 
 This repository contains demonstration data created for the assessment. It is not
-affiliated with any real brand. Do not deploy the demo credentials to a public
-production environment.
+affiliated with any real brand. No open-source license is granted; the code is provided
+for assessment review. Do not deploy the demo credentials to a public production
+environment.
