@@ -4,12 +4,12 @@ import { errorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 
 /**
- * A demo build advertises the seeded logins. A private deployment sets
- * VITE_DEMO_ACCOUNTS=false at build time, so reviewers never see credentials that do
- * not exist on the server.
+ * Demo credentials are opt-in. Only a build that explicitly sets
+ * VITE_DEMO_ACCOUNTS=true advertises the seeded logins, so a default build never
+ * publishes accounts that do not exist on the server.
  */
 const DEMO_ACCOUNTS_ENABLED =
-  (import.meta.env as Record<string, string | undefined>).VITE_DEMO_ACCOUNTS !== 'false'
+  (import.meta.env as Record<string, string | undefined>).VITE_DEMO_ACCOUNTS === 'true'
 
 const DEMO_ACCOUNTS = [
   {

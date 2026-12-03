@@ -37,9 +37,9 @@ services:
     build:
       context: .
       args:
-        # Set to false for a private deployment so the login page does not advertise
-        # demo credentials. The database flag below must match.
-        VITE_DEMO_ACCOUNTS: ${VITE_DEMO_ACCOUNTS:-true}
+        # Off by default so the login page never advertises demo credentials. Set to true
+        # only for a local demo build; the database flag below must match.
+        VITE_DEMO_ACCOUNTS: ${VITE_DEMO_ACCOUNTS:-false}
     profiles: ["full"]
     depends_on:
       mysql:
