@@ -4,26 +4,32 @@ This file holds the non-code deliverables: the demo-video script, the LinkedIn p
 submission email and the final checklist. The eight reasoning answers are in `README.md`
 section 12, and the approach note is `docs/APPROACH.md`.
 
+> **Status (December 2026):** the assessment is closed and the public demo has been shut
+> down. The Render service and TiDB cluster were deleted, so the `onrender.com` URL no
+> longer resolves and the hosted demo accounts are gone. The email and recording notes
+> below are kept as a record; the app runs locally with the Docker Compose stack in
+> README section 3.
+
 ## 0. Links
 
 | Item | Value |
 | --- | --- |
 | GitHub repository | <https://github.com/Aakanksha-m12/smart-roster> |
-| Live demo | <https://smart-roster-elq5.onrender.com> |
+| Live demo | Retired - Render service and TiDB cluster deleted |
 | Demo admin | `admin@datastraw.in` / `Admin@12345` |
 | Demo pod lead | `alpha.lead@datastraw.in` / `PodLead@12345` |
 | Demo employee | `employee@datastraw.in` / `Employee@12345` |
 | Approach note | `docs/APPROACH.md` |
 | Reasoning answers | `README.md` section 12 |
 
-The live instance runs on Render's free tier, so the first request after 15 minutes idle
-takes 30-60 seconds to wake. Generate a month before recording so the grid is instant.
+The demo instance ran on Render's free tier, so the first request after 15 minutes idle
+took 30-60 seconds to wake. Generate a month before recording so the grid is instant.
 
 Before recording:
 
-1. Open the live URL two minutes early so the free instance is awake.
-2. Use **April 2026** as the draft month. March 2026 is already published on the live
-   instance, so its publish button will not show the refusal.
+1. Open the demo URL two minutes early so the instance had time to wake.
+2. Use **April 2026** as the draft month. March 2026 was already published on the demo
+   instance, so its publish button would not show the refusal.
 3. Sign in as `alpha.lead@datastraw.in` and submit a leave request for **May 2026** before
    recording. The seed has a pending request only for employee 13 (Beta Growth); the pod
    lead's own request is what makes the self-approval refusal visible.
@@ -34,10 +40,10 @@ Before recording:
 
 Record at 1440x900 or larger, browser zoom 100%. Keep the mouse deliberate. The assessment
 asks for 3-5 minutes, so this script is cut to the decisions that show judgement, not every
-screen. Record against **April 2026** on the live instance: March is already published, so
-April is the draft that lets you show the publish refusal, acknowledgement and repair. The
-free instance takes 60-90 seconds to generate, so generate April before recording; if you
-need a fresh draft, generate May and use that instead.
+screen. Record against **April 2026** on the demo instance (when it was running): March was
+already published, so April is the draft that lets you show the publish refusal,
+acknowledgement and repair. The free instance takes 60-90 seconds to generate, so generate
+April before recording; if you need a fresh draft, generate May and use that instead.
 
 | Time | Screen | Say / do |
 | --- | --- | --- |
@@ -150,7 +156,7 @@ Send to **ozair.shaikh@datastraw.in** and **aryan.jaiswal@datastraw.in**, CC
 - [x] Demo-video script above (4-5 minutes).
 - [x] LinkedIn draft above.
 - [x] GitHub repository created and `main` pushed: <https://github.com/Aakanksha-m12/smart-roster>.
-- [x] Deployed to a public HTTPS URL: <https://smart-roster-elq5.onrender.com>.
+- [x] Deployed to a public HTTPS URL during the assessment; service and database since deleted.
 - [x] Live smoke test: login, role scoping, generate, publish, CSV/XLSX export.
 - [x] Demo video edited to 3:19 with captions and an end card (no voice track).
 - [x] Demo video hosted on Loom and as a repo release asset: <https://www.loom.com/share/c34e743474fc4808aa9fd9ebdb9b883c> · <https://github.com/Aakanksha-m12/smart-roster/releases/tag/demo-video>.
@@ -189,9 +195,9 @@ These are the numbers to quote in the video and the form:
 - Production override on a clean volume behind HTTPS: bootstrap admin forced to change
   password, December 2026 required **1660**, covered **1620**, deficit **40**; secure
   cookies, HSTS/CSP headers and admin-provisioned pod/employee accounts verified.
-- Live Render + TiDB instance: admin login, employee/pod-lead scoping, March publish and
-  CSV/XLSX export verified; April 2026 generated in 72.5 s (990 day rows, 67 uncovered
-  person-days).
+- Render + TiDB instance (before shutdown): admin login, employee/pod-lead scoping, March
+  publish and CSV/XLSX export verified; April 2026 generated in 72.5 s (990 day rows, 67
+  uncovered person-days).
 
 ## 5. Deployment in one page
 
@@ -219,12 +225,12 @@ The image is self-contained. Any Docker host with MySQL works.
 
 4. Open the HTTPS URL, sign in with the bootstrap admin, change the password, and generate
    a roster. Demo users are disabled under `prod` unless `APP_DEMO_USERS_ENABLED=true` is
-   set deliberately (the synthetic public demo does this).
+   set deliberately (the assessment deployment did this).
 5. If the database is managed and grants allow it, run
    `docker/hardening/10-app-grants.sql` once as an administrator after the first migration.
    It is idempotent and makes `audit_log` append-only for the runtime user. TiDB Cloud
-   Starter does not expose that separate runtime user, so the public demo keeps the cluster
-   user and relies on the application never mutating `audit_log`.
+   Starter does not expose that separate runtime user, so the assessment deployment kept
+   the cluster user and relied on the application never mutating `audit_log`.
 
 Compose on one host:
 

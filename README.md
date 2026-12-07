@@ -16,14 +16,10 @@ and refuses to publish a roster that breaks a hard rule.
 > **Assessment build.** Backend `mvn verify` passes **48 unit + 41 integration tests**;
 > frontend production build passes.
 
-**Live demo:** <https://smart-roster-elq5.onrender.com>
+**Live demo:** not currently deployed. The app runs locally with the Docker Compose stack in
+section 3, using the same seeded data and demo logins.
 
-**Demo video (3:19, captioned):** [Loom](https://www.loom.com/share/c34e743474fc4808aa9fd9ebdb9b883c) · [MP4 download](https://github.com/Aakanksha-m12/smart-roster/releases/download/demo-video/Smart-Roster-Demo.mp4)
-
-The public instance runs the Docker image on Render's free tier against a TiDB Cloud
-Starter (MySQL-compatible) database. It is seeded with synthetic demo data and the five
-demo logins below, so the assessment can be opened without setup. A free Render service
-sleeps after 15 minutes idle: the first request can take 30-60 seconds to wake.
+**Demo video (3:19, captioned):** [Loom](https://www.loom.com/share/c34e743474fc4808aa9fd9ebdb9b883c) · [MP4 download](https://github.com/Aakanksha-m12/smart-roster/releases/download/demo-video/Smart-Roster-Demo.mp4) — recorded while the demo instance was live.
 
 **Stack:** Java 17 · Spring Boot 4 · Spring Security · MySQL 8.4 / TiDB · Flyway · React 19 · TypeScript · Docker
 
@@ -426,19 +422,19 @@ proxy (Caddy with an internal certificate):
   DENY`, `X-Content-Type-Options: nosniff`; the session cookie is
   `Secure; HttpOnly; SameSite=Lax`.
 
-### Live deployment verification (Render + TiDB)
+### Deployment verification (Render + TiDB)
 
-The public instance at <https://smart-roster-elq5.onrender.com> was smoke-tested through the
-API after deploy:
+The assessment build was deployed to Render with a TiDB Cloud Starter database and
+smoke-tested through the API before being retired:
 
-- `/api/auth/me` returns the CSRF bootstrap JSON; admin login with `Admin@12345` succeeds.
+- `/api/auth/me` returned the CSRF bootstrap JSON; admin login with `Admin@12345` succeeded.
 - March 2026 was generated, published (score 777494, no hard blockers) and exported:
   CSV 19,178 bytes and XLSX 9,729 bytes with the expected columns.
-- April 2026 generated on the free instance in **72.5 s**: 990 day rows, 1,624 coverage
+- April 2026 was generated on the free instance in **72.5 s**: 990 day rows, 1,624 coverage
   rows, 67 uncovered person-days.
-- Role scoping holds: the employee sees only their own row (employee 7), the Alpha pod lead
-  sees 6 people and one pod, and an employee `POST /publish` returns **403**.
-- The served bundle contains the demo block and the demo emails, and no database host or
+- Role scoping held: the employee saw only their own row (employee 7), the Alpha pod lead
+  saw 6 people and one pod, and an employee `POST /publish` returned **403**.
+- The served bundle contained the demo block and the demo emails, and no database host or
   password string.
 
 ---
@@ -494,11 +490,11 @@ and HSTS mean the app is not usable over plain HTTP.
    platform; the app still works, but `audit_log` is no longer append-only at the database
    level.
 
-### Render + TiDB Cloud (how the live demo runs)
+### Render + TiDB Cloud (optional)
 
-The assessment instance is a Render **Web Service** (Docker, `main`, Ohio, free plan) with
-a **TiDB Cloud Starter** database. Both have a free tier and neither needs a card. This is
-the exact path used for <https://smart-roster-elq5.onrender.com>.
+The app can be deployed as a Render **Web Service** (Docker, `main`, Ohio, free plan) with
+a **TiDB Cloud Starter** database. Both have a free tier and neither needs a card. The
+original assessment deployment used this path and has since been shut down.
 
 1. **Database.** Create a TiDB Cloud Starter cluster, then create a database (for example
    `rosterdb`) and copy the connection details. TiDB is MySQL-compatible, so the same
@@ -538,14 +534,14 @@ the exact path used for <https://smart-roster-elq5.onrender.com>.
    references it), so the same scripts run on MySQL 8 and TiDB. The app also sets the
    session time zone to Asia/Kolkata.
 6. **Grants caveat.** TiDB Cloud does not let you run the Compose `db-grants` job against a
-   separate runtime user in the free Starter setup, so the live demo runs as the cluster
-   user with broader privileges. The application code still never updates or deletes
+   separate runtime user in the free Starter setup, so the assessment deployment ran as the
+   cluster user with broader privileges. The application code still never updates or deletes
    `audit_log`; the database-level guarantee needs the hardening script on a host where you
    control the grants. See `docker/hardening/10-app-grants.sql`.
 
-> Free-tier caveat: generation on the live instance takes roughly 60-90 seconds for a
-> month (the engine is CPU-bound and the free instance has 0.1 CPU). The UI shows
-> "Generating." and has no client timeout, so this is a wait, not a failure.
+> Free-tier caveat: on a 0.1-CPU instance, generation takes roughly 60-90 seconds for a
+> month (the engine is CPU-bound). The UI shows "Generating." and has no client timeout, so
+> this is a wait, not a failure.
 
 ### Any other Docker host
 
